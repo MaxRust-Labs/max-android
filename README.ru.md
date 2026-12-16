@@ -1,25 +1,70 @@
-[MaxRust Labs](https://github.com/MaxRust-Labs) · [English](README.md) · **Русский**
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/maxgram-banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/maxgram-banner-light.svg" />
+    <img alt="MaxGram · клиент для Android" src="./docs/assets/maxgram-banner-dark.svg" width="100%" />
+  </picture>
+</p>
+
+[План 0.2.0](./ROADMAP.ru.md) · [Milestone](https://github.com/MaxRust-Labs/max-android/milestone/1) · [Все планы](https://github.com/MaxRust-Labs/.github/blob/main/ROADMAP.ru.md)
+
+<p align="center">
+  <a href="./README.md">English</a> · <strong>Русский</strong> &nbsp;·&nbsp; <a href="https://github.com/MaxRust-Labs">MaxRust Labs</a> &nbsp;·&nbsp; <a href="https://github.com/MaxRust-Labs/max-rust">MaxRust SDK</a>
+</p>
 
 # MaxGram
 
-[План 0.2.0](https://github.com/MaxRust-Labs/max-android/blob/main/ROADMAP.ru.md) · [Milestone](https://github.com/MaxRust-Labs/max-android/milestone/1) · [Все планы](https://github.com/MaxRust-Labs/.github/blob/main/ROADMAP.ru.md)
+Независимый клиент MAX для Android на **Kotlin, Jetpack Compose и Rust**. MaxGram подключается напрямую через MaxRust SDK и не требует MaxServer.
 
-**В разработке · прототип 0.1.0**
+> [!IMPORTANT]
+> **Прототип 0.1.0.** MaxGram не связан с MAX или VK и не одобрен ими. Команды ниже собирают отладочный APK, а не релиз.
 
-Клиент для Android на Kotlin, Jetpack Compose и Rust с мостом UniFFI. Подключается к MAX напрямую, без MaxServer.
+---
+
+## Возможности
+
+- **Нативный интерфейс Android.** Приложение использует Jetpack Compose.
+- **Прямое подключение.** Rust SDK общается с MAX без отдельного шлюза.
+- **Одна сборка для Kotlin и Rust.** Gradle собирает Rust-библиотеку, генерирует Kotlin-биндинги через UniFFI и упаковывает их в APK.
 
 ## Сборка MaxGram
 
-Потребуются JDK 17+, Android SDK 36, NDK 30.0.16248370 и стабильная версия Rust. Задайте ANDROID_HOME для каталога SDK. На Windows используйте gradlew.bat.
+**Что нужно:** JDK 17+, Android SDK 36, NDK `30.0.16248370` и стабильный Rust. Укажи каталог SDK в `ANDROID_HOME`. Текущая сборка рассчитана на **Android 10+ (API 29), arm64-v8a**.
 
-~~~sh
+```sh
+git clone https://github.com/MaxRust-Labs/max-android.git
+cd max-android
 rustup target add aarch64-linux-android
 cargo install cargo-ndk --locked
-./gradlew :app:testDebugUnitTest :app:assembleDebug
-~~~
+./gradlew :app:assembleDebug
+```
 
-Gradle собирает мост arm64-v8a из [rust/max-android-ffi](rust/max-android-ffi), генерирует Kotlin-код в app/build и упаковывает нативную библиотеку. Тестовый APK находится в app/build/outputs/apk/debug/.
+Отладочный APK появится в `app/build/outputs/apk/debug/app-debug.apk`. На Windows вместо `./gradlew` используй `.\gradlew.bat :app:assembleDebug`.
 
-Если линкер NDK в Windows не открывает файлы Rust из пути с кириллицей, укажите путь без кириллицы к тому же каталогу из `rustc --print sysroot` через параметр Gradle `-PrustSysroot=<путь>`.
+---
 
-[MaxRust](https://github.com/MaxRust-Labs/max-rust)
+## Архитектура
+
+| Компонент | За что отвечает |
+| :--- | :--- |
+| [app](./app) | Android-приложение, интерфейс на Compose и JVM-тесты |
+| [rust/max-android-ffi](./rust/max-android-ffi) | Мост между Rust SDK и Kotlin через UniFFI |
+| [app/build.gradle.kts](./app/build.gradle.kts) | Сборка моста через `cargo-ndk`, генерация биндингов и упаковка нативной библиотеки |
+| [MaxRust SDK](https://github.com/MaxRust-Labs/max-rust) | Мобильный протокол и клиентский рантайм; сейчас закреплён на `v0.1.2` |
+
+## Проверка без аккаунта MAX
+
+```sh
+./gradlew :app:testDebugUnitTest
+```
+
+JVM-тесты не проверяют подключение к MAX и запуск сборки на реальном телефоне.
+
+**Пути в Windows:** если линкер NDK не открывает файлы Rust из пути с кириллицей, передай `-PrustSysroot=<путь>` с псевдонимом без кириллицы для каталога из `rustc --print sysroot`.
+
+## Документация
+
+| Документ | Что внутри |
+| :--- | :--- |
+| [ROADMAP.ru.md](./ROADMAP.ru.md) | Этапы разработки Android и критерии релиза |
+| [Архитектура MaxRust](https://github.com/MaxRust-Labs/max-rust/blob/main/docs/architecture.md) | Границы крейтов SDK и устройство клиента |
