@@ -1,25 +1,72 @@
-[MaxRust Labs](https://github.com/MaxRust-Labs) · **English** · [Русский](README.ru.md)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/maxgram-banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/maxgram-banner-light.svg" />
+    <img alt="MaxGram · Android client" src="./docs/assets/maxgram-banner-dark.svg" width="100%" />
+  </picture>
+</p>
+
+[0.2.0 roadmap](./ROADMAP.md) · [Milestone](https://github.com/MaxRust-Labs/max-android/milestone/1) · [All roadmaps](https://github.com/MaxRust-Labs/.github/blob/main/ROADMAP.md)
+
+<p align="center">
+  <strong>English</strong> · <a href="./README.ru.md">Русская версия</a> &nbsp;·&nbsp; <a href="https://github.com/MaxRust-Labs">MaxRust Labs</a> &nbsp;·&nbsp; <a href="https://github.com/MaxRust-Labs/max-rust">MaxRust SDK</a>
+</p>
 
 # MaxGram
 
-[0.2.0 roadmap](https://github.com/MaxRust-Labs/max-android/blob/main/ROADMAP.md) · [Milestone](https://github.com/MaxRust-Labs/max-android/milestone/1) · [All roadmaps](https://github.com/MaxRust-Labs/.github/blob/main/ROADMAP.md)
+An independent Android client for MAX built with **Kotlin, Jetpack Compose and Rust**. MaxGram connects directly through the MaxRust SDK and does not require MaxServer.
 
-**In development · prototype 0.1.0**
+> [!IMPORTANT]
+> **Prototype 0.1.0.** MaxGram is unofficial and is not affiliated with or endorsed by MAX or VK. The build below creates a debug APK, not a release.
 
-An Android client built with Kotlin, Jetpack Compose and Rust via UniFFI. It connects directly to MAX without requiring MaxServer.
+---
+
+## Highlights
+
+- **Native Android UI.** The app uses Jetpack Compose.
+- **Direct connection.** The Rust SDK handles communication with MAX without a gateway.
+- **One build for Kotlin and Rust.** Gradle builds the Rust library, generates Kotlin bindings with UniFFI and packages both in the APK.
 
 ## Build MaxGram
 
-Use JDK 17+, Android SDK 36, NDK 30.0.16248370 and stable Rust. Set ANDROID_HOME to the SDK directory. On Windows use gradlew.bat.
+**Requirements:** JDK 17+, Android SDK 36, NDK `30.0.16248370`, and stable Rust. Set `ANDROID_HOME` to your SDK directory. The current build targets **Android 10+ (API 29), arm64-v8a**.
 
-~~~sh
+```sh
+git clone https://github.com/MaxRust-Labs/max-android.git
+cd max-android
 rustup target add aarch64-linux-android
 cargo install cargo-ndk --locked
-./gradlew :app:testDebugUnitTest :app:assembleDebug
-~~~
+./gradlew :app:assembleDebug
+```
 
-Gradle builds the arm64-v8a bridge from [rust/max-android-ffi](rust/max-android-ffi), generates Kotlin bindings under app/build and packages the native library. The debug APK is written to app/build/outputs/apk/debug/.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. On Windows, use `.\gradlew.bat :app:assembleDebug` instead of `./gradlew`.
 
-If the NDK linker cannot open Rust files under a non-ASCII Windows path, pass `-PrustSysroot=<path>` to Gradle with an ASCII alias for the directory reported by `rustc --print sysroot`.
+---
 
-[MaxRust](https://github.com/MaxRust-Labs/max-rust)
+## Architecture
+
+| Component | Purpose |
+| :--- | :--- |
+| [app](./app) | Android app, Compose UI and JVM tests |
+| [rust/max-android-ffi](./rust/max-android-ffi) | Rust bridge that exposes the SDK to Kotlin through UniFFI |
+| [app/build.gradle.kts](./app/build.gradle.kts) | Builds the bridge with `cargo-ndk`, generates bindings and packages the native library |
+| [MaxRust SDK](https://github.com/MaxRust-Labs/max-rust) | Mobile protocol and client runtime; currently pinned to `v0.1.2` |
+
+## Build & Verification
+
+Run the existing JVM tests without signing into MAX:
+
+```sh
+./gradlew :app:testDebugUnitTest
+```
+
+Passing these tests does not verify connectivity or startup on a physical Android device.
+
+**Windows paths:** if the NDK linker cannot open Rust files under a non-ASCII path, pass `-PrustSysroot=<path>` to Gradle with an ASCII alias for the directory reported by `rustc --print sysroot`.
+
+## Documentation
+
+| Document | Contents |
+| :--- | :--- |
+| [ROADMAP.md](./ROADMAP.md) | Android milestones and release criteria |
+| [MaxRust architecture](https://github.com/MaxRust-Labs/max-rust/blob/main/docs/architecture.md) | SDK crate boundaries and how the client works |
