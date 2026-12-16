@@ -333,28 +333,35 @@ class ChatViewModel(
         }
     }
 
-    fun sendPhotoUri(uri: Uri) {
-        viewModelScope.launch {
-            _isSending.value = true
-            try {
-                val (name, bytes) = readUriBytes(uri, "photo.jpg")
-                repository.sendPhoto(chatId, name, bytes, _composerText.value.trim().takeIf { it.isNotEmpty() })
-                _composerText.value = ""
-            } catch (e: Exception) {
-                _errorBanner.value = e.readableMessage()
-            } finally {
-                _isSending.value = false
-            }
-        }
+    fun sendPhotoUri(uri: Uri) = sendAttachment(uri, "photo.jpg") { name, bytes, caption ->
+        repository.sendPhoto(chatId, name, bytes, caption)
     }
 
-    fun sendFileUri(uri: Uri) {
+    fun sendFileUri(uri: Uri) = sendAttachment(uri, "file.bin") { name, bytes, caption ->
+        repository.sendFile(chatId, name, bytes, caption)
+    }
+
+    private fun sendAttachment(
+        uri: Uri,
+        fallbackName: String,
+        send: suspend (String, ByteArray, String?) -> Unit,
+    ) {
+        if (_isSending.value) return
+        val draft = composerSend.snapshotAttachment(_composerText.value)
+        _isSending.value = true
         viewModelScope.launch {
-            _isSending.value = true
+            _errorBanner.value = null
             try {
-                val (name, bytes) = readUriBytes(uri, "file.bin")
-                repository.sendFile(chatId, name, bytes, _composerText.value.trim().takeIf { it.isNotEmpty() })
-                _composerText.value = ""
+                composerSend.submit(
+                    revision = draft.revision,
+                    send = {
+                        val (name, bytes) = readUriBytes(uri, fallbackName)
+                        send(name, bytes, draft.caption)
+                    },
+                    onUnchangedSuccess = { _composerText.value = "" },
+                )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _errorBanner.value = e.readableMessage()
             } finally {
