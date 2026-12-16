@@ -220,6 +220,7 @@ class ChatViewModel(
     }
 
     fun startReply(message: MessageDto) {
+        if (!hasServerMessageId(message.id)) return
         composerSend.noteDraftChange()
         _editingMessage.value = null
         _replyingTo.value = message
