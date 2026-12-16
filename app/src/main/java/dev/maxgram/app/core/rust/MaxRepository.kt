@@ -1,6 +1,7 @@
 package dev.maxgram.app.core.rust
 
 import android.content.Context
+import android.util.Log
 import dev.maxgram.app.core.prefs.AppPreferences
 import dev.maxgram.app.core.prefs.AppSettings
 import dev.maxgram.app.core.rust.uniffi.AuthStateDto
@@ -272,7 +273,7 @@ class MaxRepository(
             if (GhostModePolicy.shouldSendReadMark(_settings.value.ghost, chatId, triggeredByReply = true)) {
                 runCatching { b.markRead(chatId, sent.timeMs, sent.id) }
             }
-            refreshChatsAndFolders()
+            refreshAfterMessageChange()
         }
         return sent
     }
@@ -280,8 +281,15 @@ class MaxRepository(
     suspend fun editMessage(chatId: Long, messageId: Long, newText: String): MessageDto {
         val updated = ensureBridge().editMessage(chatId, messageId, newText)
         upsertMessageInState(chatId, updated)
-        refreshChatsAndFolders()
+        refreshAfterMessageChange()
         return updated
+    }
+
+    private suspend fun refreshAfterMessageChange() {
+        refreshAfterAcceptedMessage(
+            refresh = ::refreshChatsAndFolders,
+            onFailure = { Log.w("MaxRepository", "Could not refresh chat list after accepted message change") },
+        )
     }
 
     suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, forMe: Boolean) {

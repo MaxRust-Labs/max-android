@@ -1,5 +1,6 @@
 package dev.maxgram.app
 
+import dev.maxgram.app.core.rust.refreshAfterAcceptedMessage
 import dev.maxgram.app.feature.chat.ComposerSendGuard
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
@@ -52,5 +53,29 @@ class ComposerSendGuardTest {
         delivered.complete(Unit)
         submitting.join()
         assertEquals("next" to 7L, draft)
+    }
+
+    @Test
+    fun failedListRefreshDoesNotOfferToResendAcceptedMessage() = runTest {
+        val guard = ComposerSendGuard()
+        var draft = "accepted once"
+        var accepted = 0
+        var refreshFailures = 0
+
+        guard.submit(
+            revision = guard.snapshot(),
+            send = {
+                accepted++
+                refreshAfterAcceptedMessage(
+                    refresh = { error("Local list unavailable") },
+                    onFailure = { refreshFailures++ },
+                )
+            },
+            onUnchangedSuccess = { draft = "" },
+        )
+
+        assertEquals(1, accepted)
+        assertEquals(1, refreshFailures)
+        assertEquals("", draft)
     }
 }
