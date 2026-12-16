@@ -2,7 +2,7 @@ name: MaxGram Android CI
 
 on:
   push:
-    branches: [main, "ci/android-debug-smoke", "ci/maxgram-lifecycle-smoke"]
+    branches: [main, "ci/android-debug-smoke", "ci/maxgram-lifecycle-smoke", "ci/maxgram-session-ui-check"]
   pull_request:
   workflow_dispatch:
 
@@ -38,6 +38,9 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-linux-android
           cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+      - name: Verify offline session persistence and logout
+        run: cargo test --locked --manifest-path rust/max-android-ffi/Cargo.toml --test offline_session
 
       - name: Run JVM tests and assemble debug APK
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
