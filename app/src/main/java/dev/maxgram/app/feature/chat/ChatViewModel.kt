@@ -15,6 +15,7 @@ import dev.maxgram.app.core.rust.uniffi.EditHistoryEntryDto
 import dev.maxgram.app.core.rust.uniffi.MessageDto
 import dev.maxgram.app.core.service.MaxNotificationHelper
 import dev.maxgram.app.core.stealth.GhostModePolicy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +55,7 @@ class ChatViewModel(
     private val appContext: Context,
 ) : ViewModel() {
 
+    private val composerSend = ComposerSendGuard()
     private val _composerText = MutableStateFlow("")
     private val _replyingTo = MutableStateFlow<MessageDto?>(null)
     private val _editingMessage = MutableStateFlow<MessageDto?>(null)
@@ -206,6 +208,7 @@ class ChatViewModel(
     }
 
     fun onComposerTextChanged(text: String) {
+        composerSend.noteDraftChange()
         _composerText.value = text
         val now = System.currentTimeMillis()
         if (text.isNotBlank() && _editingMessage.value == null && now - lastTypingSentMs > 4000L) {
@@ -217,17 +220,20 @@ class ChatViewModel(
     }
 
     fun startReply(message: MessageDto) {
+        composerSend.noteDraftChange()
         _editingMessage.value = null
         _replyingTo.value = message
     }
 
     fun startEdit(message: MessageDto) {
+        composerSend.noteDraftChange()
         _replyingTo.value = null
         _editingMessage.value = message
         _composerText.value = message.text
     }
 
     fun cancelReplyOrEdit() {
+        composerSend.noteDraftChange()
         if (_editingMessage.value != null) {
             _composerText.value = ""
         }
@@ -250,25 +256,34 @@ class ChatViewModel(
         }
         if (effectiveText.isEmpty()) return
 
+        val submittedRevision = composerSend.snapshot()
+        _isSending.value = true
         viewModelScope.launch {
-            _isSending.value = true
             _errorBanner.value = null
             try {
-                if (editing != null) {
-                    repository.editMessage(chatId, editing.id, effectiveText)
-                    _editingMessage.value = null
-                    _composerText.value = ""
-                } else {
-                    _composerText.value = ""
-                    _replyingTo.value = null
-                    repository.sendTextMessage(
-                        chatId = chatId,
-                        text = effectiveText,
-                        replyToId = replyTo?.id,
-                        silent = effectiveSilent,
-                        scheduleAtMs = scheduleAtMs,
-                    )
-                }
+                composerSend.submit(
+                    revision = submittedRevision,
+                    send = {
+                        if (editing != null) {
+                            repository.editMessage(chatId, editing.id, effectiveText)
+                        } else {
+                            repository.sendTextMessage(
+                                chatId = chatId,
+                                text = effectiveText,
+                                replyToId = replyTo?.id,
+                                silent = effectiveSilent,
+                                scheduleAtMs = scheduleAtMs,
+                            )
+                        }
+                    },
+                    onUnchangedSuccess = {
+                        _editingMessage.value = null
+                        _composerText.value = ""
+                        _replyingTo.value = null
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _errorBanner.value = e.readableMessage()
             } finally {
