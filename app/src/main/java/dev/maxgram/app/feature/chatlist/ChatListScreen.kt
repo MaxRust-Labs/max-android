@@ -1,5 +1,6 @@
 package dev.maxgram.app.feature.chatlist
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -64,14 +65,19 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -101,6 +107,13 @@ fun ChatListScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(pageCount = { state.tabs.size.coerceAtLeast(1) })
+
+    val keyboard = LocalSoftwareKeyboardController.current
+    val closeSearch: () -> Unit = {
+        keyboard?.hide()
+        viewModel.setSearchActive(false)
+    }
+    BackHandler(enabled = state.searchActive && drawerState.isClosed, onBack = closeSearch)
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -238,6 +251,11 @@ fun ChatListScreen(
                 ) {
                     Column(modifier = Modifier.statusBarsPadding()) {
                         if (state.searchActive) {
+                            val searchFocus = remember { FocusRequester() }
+                            LaunchedEffect(searchFocus) {
+                                searchFocus.requestFocus()
+                                keyboard?.show()
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -245,7 +263,7 @@ fun ChatListScreen(
                                     .padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                IconButton(onClick = { viewModel.setSearchActive(false) }) {
+                                IconButton(onClick = closeSearch) {
                                     Icon(
                                         Icons.AutoMirrored.Rounded.ArrowBack,
                                         contentDescription = "Назад",
@@ -265,7 +283,7 @@ fun ChatListScreen(
                                         focusedTextColor = colors.primaryText,
                                         unfocusedTextColor = colors.primaryText,
                                     ),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).focusRequester(searchFocus),
                                 )
                                 if (state.searchQuery.isNotEmpty()) {
                                     IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
