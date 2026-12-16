@@ -1088,6 +1088,11 @@ private fun MessageBubbleRow(
                             }
                         }
 
+                        "STICKER" -> {
+                            StickerAttachment(att.stickerImageCandidates, att.stickerBaseUrl)
+                            Spacer(Modifier.height(4.dp))
+                        }
+
                         "FILE" -> {
                             val fileId = att.fileId
                             Row(
