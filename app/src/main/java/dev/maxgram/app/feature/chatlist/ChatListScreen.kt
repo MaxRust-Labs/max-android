@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -361,7 +362,7 @@ fun ChatListScreen(
                                                     ) {
                                                         Text(
                                                             text = tab.badgeCount.toString(),
-                                                            color = Color.White,
+                                                            color = if (selected) colors.onAccent else Color.White,
                                                             fontSize = 11.sp,
                                                             fontWeight = FontWeight.SemiBold,
                                                         )
@@ -592,9 +593,16 @@ private fun ChatRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(74.dp)
+                .heightIn(min = 74.dp)
+                .background(
+                    if (chat.unreadCount > 0 && !chat.isMuted) {
+                        colors.accent.copy(alpha = 0.06f)
+                    } else {
+                        Color.Transparent
+                    },
+                )
                 .clickable(onClick = onClick)
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -610,7 +618,7 @@ private fun ChatRow(
                     title = chat.title,
                     avatarUrl = chat.avatarUrl,
                     id = chat.id,
-                    size = 54.dp,
+                    size = 52.dp,
                     isOnline = chat.isOnline,
                     isSavedMessages = chat.isSavedMessages,
                 )
@@ -626,7 +634,7 @@ private fun ChatRow(
                     Text(
                         text = chat.title,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Medium,
                         color = colors.primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -658,7 +666,7 @@ private fun ChatRow(
                     )
                 }
 
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(4.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -700,7 +708,7 @@ private fun ChatRow(
         }
         HorizontalDivider(
             color = colors.divider,
-            modifier = Modifier.padding(start = 80.dp),
+            modifier = Modifier.padding(start = 80.dp, end = 16.dp),
         )
     }
 }
