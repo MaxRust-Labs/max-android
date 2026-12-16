@@ -10,6 +10,11 @@ internal class ComposerSendGuard {
 
     fun snapshot(): Long = revision
 
+    data class AttachmentDraft(val revision: Long, val caption: String?)
+
+    fun snapshotAttachment(text: String): AttachmentDraft =
+        AttachmentDraft(snapshot(), text.trim().takeIf { it.isNotEmpty() })
+
     suspend fun submit(
         revision: Long,
         send: suspend () -> Unit,
