@@ -164,12 +164,18 @@ class ChatViewModel(
         viewModelScope.launch {
             _isLoadingHistory.value = true
             try {
-                repository.loadLocalMessages(chatId, limit = 60)
-                val remote = repository.fetchRemoteHistory(chatId, 0L, 50)
-                val latest = remote.lastOrNull() ?: _uiState.value.items.lastOrNull()?.message
+                val recent = loadRecentChatHistory(
+                    readLocal = { repository.loadLocalMessages(chatId, limit = 60) },
+                    fetchBefore = { anchorMs ->
+                        repository.fetchRemoteHistory(chatId, fromMs = anchorMs, backward = 50)
+                    },
+                )
+                val latest = recent.lastOrNull()
                 if (latest != null && latest.id != 0L) {
                     repository.markReadIfAllowed(chatId, latest.timeMs, latest.id)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _errorBanner.value = e.readableMessage()
             } finally {
