@@ -53,4 +53,18 @@ class ChatPreviewLoaderTest {
 
         assertEquals(ChatPreviewState<String, String>(), loader.state.value)
     }
+
+    @Test
+    fun failedLocalLoadFallsBackToRemote() = runTest {
+        val loader = ChatPreviewLoader<String, String>(
+            scope = this,
+            loadLocal = { error("Local cache unavailable") },
+            loadRemote = { chat -> listOf("message from $chat") },
+        )
+
+        loader.open("B")
+        runCurrent()
+
+        assertEquals(ChatPreviewState("B", listOf("message from B")), loader.state.value)
+    }
 }
