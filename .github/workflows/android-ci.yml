@@ -2,7 +2,7 @@ name: MaxGram Android CI
 
 on:
   push:
-    branches: [main, "ci/android-debug-smoke"]
+    branches: [main, "ci/android-debug-smoke", "ci/maxgram-lifecycle-smoke"]
   pull_request:
   workflow_dispatch:
 
