@@ -123,6 +123,8 @@ pub struct AttachmentDto {
     pub attach_type: String,
     pub badge: String,
     pub url: Option<String>,
+    pub sticker_image_candidates: Vec<String>,
+    pub sticker_base_url: Option<String>,
     pub file_id: Option<i64>,
     pub video_id: Option<i64>,
     pub audio_id: Option<i64>,
@@ -308,6 +310,22 @@ pub fn map_attachment(a: &MessageAttach) -> AttachmentDto {
         attach_type: a.attach_type.clone(),
         badge: a.badge(),
         url,
+        // Keep the advertised URLs separate so Android can choose a static preview
+        // even when another field refers to an animation.
+        sticker_image_candidates: if a.attach_type == "STICKER" {
+            a.url
+                .iter()
+                .chain(a.photo_url.iter())
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        },
+        sticker_base_url: if a.attach_type == "STICKER" {
+            a.base_url.clone()
+        } else {
+            None
+        },
         file_id: a.file_id,
         video_id: a.video_id,
         audio_id: a.audio_id,
@@ -581,4 +599,41 @@ pub fn hex_encode(bytes: &[u8]) -> String {
         let _ = write!(&mut s, "{b:02x}");
     }
     s
+}
+
+#[cfg(test)]
+mod sticker_mapping_tests {
+    use super::{map_attachment, MessageAttach};
+    use serde_json::json;
+
+    #[test]
+    fn sticker_keeps_advertised_static_preview_alongside_animation() {
+        let attachment: MessageAttach = serde_json::from_value(json!({
+            "_type": "STICKER",
+            "url": "https://media.example.test/sticker.tgs",
+            "baseUrl": "https://media.example.test/sticker-pack/",
+            "photoUrl": "https://media.example.test/preview.webp",
+        }))
+        .expect("valid SDK attachment fixture");
+        let mapped = map_attachment(&attachment);
+        assert_eq!(
+            mapped.sticker_base_url.as_deref(),
+            Some("https://media.example.test/sticker-pack/"),
+        );
+        assert_eq!(
+            mapped.sticker_image_candidates,
+            vec![
+                "https://media.example.test/sticker.tgs".to_owned(),
+                "https://media.example.test/preview.webp".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn sticker_id_does_not_fabricate_an_image_address() {
+        let attachment: MessageAttach =
+            serde_json::from_value(json!({ "_type": "STICKER", "stickerId": 123 }))
+                .expect("valid SDK attachment fixture");
+        assert!(map_attachment(&attachment).sticker_image_candidates.is_empty());
+    }
 }

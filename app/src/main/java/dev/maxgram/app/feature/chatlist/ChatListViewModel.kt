@@ -153,11 +153,13 @@ class ChatListViewModel(
         }
         _tabs.value = builtTabs
 
-        val map = LinkedHashMap<String, List<ChatDto>>(builtTabs.size)
-        for (tab in builtTabs) {
-            map[tab.id] = repository.filteredChats(query, tab.id)
-        }
-        _chatsByTab.value = map
+        _chatsByTab.value = loadChatTabLists(
+            tabIds = builtTabs.map { it.id },
+            query = query,
+            load = repository::filteredChats,
+            unreadCount = ChatDto::unreadCount,
+            chatType = ChatDto::chatType,
+        )
 
         if (query.trim().length >= 2) {
             _ftsHits.value = runCatching {

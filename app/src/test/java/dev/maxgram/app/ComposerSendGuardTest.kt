@@ -78,4 +78,37 @@ class ComposerSendGuardTest {
         assertEquals(1, refreshFailures)
         assertEquals("", draft)
     }
+    @Test
+    fun attachmentUsesCapturedCaptionAndLeavesNewDraftAndReplyAlone() = runTest {
+        val guard = ComposerSendGuard()
+        var text = "  original caption  "
+        var replyId = 42L
+        val uploading = CompletableDeferred<Unit>()
+        val delivered = CompletableDeferred<Unit>()
+        val attachment = guard.snapshotAttachment(text)
+        val sent = mutableListOf<String?>()
+        val sending = launch {
+            guard.submit(
+                revision = attachment.revision,
+                send = {
+                    uploading.complete(Unit)
+                    delivered.await()
+                    sent.add(attachment.caption)
+                },
+                onUnchangedSuccess = { text = "" },
+            )
+        }
+
+        uploading.await()
+        text = "next draft"
+        replyId = 7L
+        guard.noteDraftChange()
+        delivered.complete(Unit)
+        sending.join()
+
+        assertEquals(listOf("original caption"), sent)
+        assertEquals("next draft", text)
+        assertEquals(7L, replyId)
+        assertEquals(null, guard.snapshotAttachment("   ").caption)
+    }
 }

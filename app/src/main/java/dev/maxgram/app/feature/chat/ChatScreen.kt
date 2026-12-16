@@ -531,6 +531,7 @@ fun ChatScreen(
     }
 
     selectedMessage?.let { msg ->
+        val hasServerId = hasServerMessageId(msg.id)
         ModalBottomSheet(
             onDismissRequest = { selectedMessage = null },
             containerColor = colors.surfaceBar,
@@ -542,31 +543,33 @@ fun ChatScreen(
                     .navigationBarsPadding()
                     .padding(bottom = 16.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                ) {
-                    QUICK_REACTIONS.forEach { emoji ->
-                        Text(
-                            text = emoji,
-                            fontSize = 26.sp,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable {
-                                    selectedMessage = null
-                                    viewModel.react(msg, emoji)
-                                }
-                                .padding(6.dp),
-                        )
+                if (hasServerId) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        QUICK_REACTIONS.forEach { emoji ->
+                            Text(
+                                text = emoji,
+                                fontSize = 26.sp,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        selectedMessage = null
+                                        viewModel.react(msg, emoji)
+                                    }
+                                    .padding(6.dp),
+                            )
+                        }
                     }
-                }
-                HorizontalDivider(color = colors.divider)
+                    HorizontalDivider(color = colors.divider)
 
-                ActionSheetRow(Icons.AutoMirrored.Rounded.Reply, "Ответить") {
-                    selectedMessage = null
-                    viewModel.startReply(msg)
+                    ActionSheetRow(Icons.AutoMirrored.Rounded.Reply, "Ответить") {
+                        selectedMessage = null
+                        viewModel.startReply(msg)
+                    }
                 }
                 if (msg.text.isNotBlank()) {
                     ActionSheetRow(Icons.Rounded.SelectAll, "Выделить часть текста") {
@@ -578,15 +581,17 @@ fun ChatScreen(
                         copyToClipboard(context, msg.decryptedText ?: msg.text)
                     }
                 }
-                ActionSheetRow(Icons.AutoMirrored.Rounded.Forward, "Переслать") {
-                    selectedMessage = null
-                    forwardWithoutAuthor = false
-                    forwardTargetMessage = msg
-                }
-                ActionSheetRow(Icons.AutoMirrored.Rounded.Forward, "Переслать без автора") {
-                    selectedMessage = null
-                    forwardWithoutAuthor = true
-                    forwardTargetMessage = msg
+                if (hasServerId) {
+                    ActionSheetRow(Icons.AutoMirrored.Rounded.Forward, "Переслать") {
+                        selectedMessage = null
+                        forwardWithoutAuthor = false
+                        forwardTargetMessage = msg
+                    }
+                    ActionSheetRow(Icons.AutoMirrored.Rounded.Forward, "Переслать без автора") {
+                        selectedMessage = null
+                        forwardWithoutAuthor = true
+                        forwardTargetMessage = msg
+                    }
                 }
                 if (msg.isOutgoing && msg.id != 0L && msg.deletedRemotelyAt == null) {
                     ActionSheetRow(Icons.Rounded.Edit, "Редактировать") {
@@ -906,6 +911,7 @@ private fun MessageBubbleRow(
     onReactionClick: (String) -> Unit,
 ) {
     val msg = item.message
+    val hasServerId = hasServerMessageId(msg.id)
     val meta = item.meta
     val colors = LocalMaxColors.current
     val haptic = LocalHapticFeedback.current
@@ -936,6 +942,7 @@ private fun MessageBubbleRow(
                 bottom = if (meta.isLastInGroup) 3.dp else 1.5.dp,
             )
             .pointerInput(msg.id) {
+                if (!hasServerId) return@pointerInput
                 var triggered = false
                 detectHorizontalDragGestures(
                     onDragStart = { triggered = false },
@@ -964,7 +971,7 @@ private fun MessageBubbleRow(
                 )
             },
     ) {
-        if (offsetX.value < -18f) {
+        if (hasServerId && offsetX.value < -18f) {
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.Reply,
                 contentDescription = null,
@@ -1006,9 +1013,11 @@ private fun MessageBubbleRow(
                     .then(antiDeleteModifier)
                     .combinedClickable(
                         onClick = onClick,
-                        onDoubleClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onDoubleTap()
+                        onDoubleClick = onDoubleTap.takeIf { hasServerId }?.let { react ->
+                            {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                react()
+                            }
                         },
                         onLongClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1086,6 +1095,11 @@ private fun MessageBubbleRow(
                                     color = colors.accent,
                                 )
                             }
+                        }
+
+                        "STICKER" -> {
+                            StickerAttachment(att.stickerImageCandidates, att.stickerBaseUrl)
+                            Spacer(Modifier.height(4.dp))
                         }
 
                         "FILE" -> {
@@ -1208,7 +1222,7 @@ private fun MessageBubbleRow(
                                 .background(
                                     if (r.isMine) colors.accent.copy(alpha = 0.28f) else colors.surfaceBar,
                                 )
-                                .clickable { onReactionClick(r.emoji) }
+                                .clickable(enabled = hasServerId) { onReactionClick(r.emoji) }
                                 .padding(horizontal = 7.dp, vertical = 2.dp),
                         ) {
                             Text(

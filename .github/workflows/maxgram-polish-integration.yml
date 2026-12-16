@@ -1,8 +1,8 @@
-name: MaxGram polish integration CI
+name: MaxGram usable chat integration CI
 
 on:
   push:
-    branches: ["ui/maxgram-polish-integration"]
+    branches: ["fix/maxgram-usable-chat-integration"]
   workflow_dispatch:
 
 permissions:
@@ -37,6 +37,9 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-linux-android
           cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+      - name: Test sticker attachment DTO mapping
+        run: cargo test --locked --manifest-path rust/max-android-ffi/Cargo.toml --lib sticker_mapping_tests
 
       - name: Run JVM tests and assemble debug APK
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
