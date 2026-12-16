@@ -2,7 +2,7 @@ name: MaxGram polish integration CI
 
 on:
   push:
-    branches: ["ui/maxgram-polish-integration"]
+    branches: ["ui/maxgram-polish-integration", "fix/maxgram-chat-actions"]
   workflow_dispatch:
 
 permissions:
