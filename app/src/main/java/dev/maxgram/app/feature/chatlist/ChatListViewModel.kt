@@ -51,9 +51,11 @@ class ChatListViewModel(
     private val _ftsHits = MutableStateFlow<List<FtsSearchHitDto>>(emptyList())
     private val _tabs = MutableStateFlow<List<ChatTabItem>>(listOf(ChatTabItem("all", "Все")))
     private val _chatsByTab = MutableStateFlow<Map<String, List<ChatDto>>>(emptyMap())
-    private val _previewChat = MutableStateFlow<ChatDto?>(null)
-    private val _previewMessages = MutableStateFlow<List<MessageDto>>(emptyList())
-    private val _isPreviewLoading = MutableStateFlow(false)
+    private val previewLoader = ChatPreviewLoader<ChatDto, MessageDto>(
+        scope = viewModelScope,
+        loadLocal = { chat -> repository.loadLocalMessages(chat.id, limit = 12) },
+        loadRemote = { chat -> repository.fetchRemoteHistory(chat.id, 0L, 12) },
+    )
 
     private val _uiState = MutableStateFlow(ChatListUiState())
     val uiState: StateFlow<ChatListUiState> = _uiState.asStateFlow()
@@ -116,18 +118,12 @@ class ChatListViewModel(
         }
 
         viewModelScope.launch {
-            combine(
-                _previewChat,
-                _previewMessages,
-                _isPreviewLoading,
-            ) { chat, msgs, loading ->
-                Triple(chat, msgs, loading)
-            }.collect { (chat, msgs, loading) ->
+            previewLoader.state.collect { preview ->
                 _uiState.update {
                     it.copy(
-                        previewChat = chat,
-                        previewMessages = msgs,
-                        isPreviewLoading = loading,
+                        previewChat = preview.chat,
+                        previewMessages = preview.messages,
+                        isPreviewLoading = preview.loading,
                     )
                 }
             }
@@ -207,28 +203,9 @@ class ChatListViewModel(
         }
     }
 
-    fun openHoldPreview(chat: ChatDto) {
-        _previewChat.value = chat
-        _previewMessages.value = emptyList()
-        _isPreviewLoading.value = true
-        viewModelScope.launch {
-            val local = runCatching { repository.loadLocalMessages(chat.id, limit = 12) }
-                .getOrDefault(emptyList())
-            _previewMessages.value = local
-            if (local.isEmpty()) {
-                val remote = runCatching { repository.fetchRemoteHistory(chat.id, 0L, 12) }
-                    .getOrDefault(emptyList())
-                _previewMessages.value = remote
-            }
-            _isPreviewLoading.value = false
-        }
-    }
+    fun openHoldPreview(chat: ChatDto) = previewLoader.open(chat)
 
-    fun dismissHoldPreview() {
-        _previewChat.value = null
-        _previewMessages.value = emptyList()
-        _isPreviewLoading.value = false
-    }
+    fun dismissHoldPreview() = previewLoader.dismiss()
 
     private data class HeaderBundle(
         val uid: Long,

@@ -1,0 +1,55 @@
+name: MaxGram polish integration CI
+
+on:
+  push:
+    branches: ["ui/maxgram-polish-integration"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug-apk:
+    name: JVM tests and arm64 debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: "1.95.0"
+      CARGO_NDK_VERSION: "4.1.2"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Check Android SDK and pinned NDK
+        run: |
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          grep -Eq '^Pkg\.Revision[[:space:]]*=[[:space:]]*30\.0\.16248370$' \
+            "$ANDROID_HOME/ndk/30.0.16248370/source.properties"
+
+      - name: Install Rust and cargo-ndk
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-linux-android
+          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+      - name: Run JVM tests and assemble debug APK
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Check the APK contains the arm64 Rust bridge
+        run: |
+          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk \
+            | grep -Fx 'lib/arm64-v8a/libmax_android_ffi.so'
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: maxgram-debug-arm64-v8a
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
