@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-[План 0.2.0](./ROADMAP.ru.md) · [Milestone](https://github.com/MaxRust-Labs/max-android/milestone/1) · [Все планы](https://github.com/MaxRust-Labs/.github/blob/main/ROADMAP.ru.md)
+[План до 1.0.0](./ROADMAP.ru.md) · [Milestone](https://github.com/MaxRust-Labs/max-android/milestone/1) · [Все планы](https://github.com/MaxRust-Labs/.github/blob/main/ROADMAP.ru.md)
 
 <p align="center">
   <a href="./README.md">English</a> · <strong>Русский</strong> &nbsp;·&nbsp; <a href="https://github.com/MaxRust-Labs">MaxRust Labs</a> &nbsp;·&nbsp; <a href="https://github.com/MaxRust-Labs/max-rust">MaxRust SDK</a>
