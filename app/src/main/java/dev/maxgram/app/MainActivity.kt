@@ -52,6 +52,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as MaxGramApplication).repository.setForeground(true)
+    }
+
+    override fun onStop() {
+        (application as MaxGramApplication).repository.setForeground(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)

@@ -7,8 +7,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
 import dev.maxgram.app.MaxGramApplication
@@ -23,7 +21,7 @@ import kotlinx.coroutines.launch
 class MaxForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var lastNetworkHandle: Long? = null
+    private val networks = DefaultNetworkTracker()
 
     override fun onCreate() {
         super.onCreate()
@@ -72,7 +70,7 @@ class MaxForegroundService : Service() {
             repo.events.collect { event ->
                 if (event is UpdateEventDto.NewMessage) {
                     val msg = event.message
-                    val isActive = repo.activeChatId.value == event.chatId
+                    val isActive = repo.isChatVisible(event.chatId)
                     if (!msg.isOutgoing && !event.isSilent && !isActive) {
                         val chat = repo.chats.value.firstOrNull { it.id == event.chatId }
                         if (chat?.isMuted != true) {
@@ -100,13 +98,10 @@ class MaxForegroundService : Service() {
 
     private fun registerNetworkCallback(app: MaxGramApplication) {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        val req = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 val handle = network.networkHandle
-                if (lastNetworkHandle != null && lastNetworkHandle != handle) {
+                if (networks.available(handle)) {
                     serviceScope.launch {
                         if (app.repository.isLoggedIn.value &&
                             app.repository.connectionState.value !is ConnectionStateDto.Connecting
@@ -115,11 +110,14 @@ class MaxForegroundService : Service() {
                         }
                     }
                 }
-                lastNetworkHandle = handle
+            }
+
+            override fun onLost(network: Network) {
+                networks.lost(network.networkHandle)
             }
         }
         networkCallback = cb
-        runCatching { cm.registerNetworkCallback(req, cb) }
+        runCatching { cm.registerDefaultNetworkCallback(cb) }
     }
 
     private fun unregisterNetworkCallback() {

@@ -20,7 +20,11 @@ import dev.maxgram.app.core.rust.uniffi.createBridge
 import dev.maxgram.app.core.rust.uniffi.initAndroidLogging
 import dev.maxgram.app.core.stealth.ExifStripper
 import dev.maxgram.app.core.stealth.GhostModePolicy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -77,18 +81,60 @@ class MaxRepository(
     private val _typingByChat = MutableStateFlow<Map<Long, String?>>(emptyMap())
     val typingByChat: StateFlow<Map<Long, String?>> = _typingByChat.asStateFlow()
 
+    @Volatile private var foreground = false
+
+    fun setForeground(visible: Boolean) {
+        foreground = visible
+        if (visible && _isLoggedIn.value && _connectionState.value is ConnectionStateDto.Disconnected) {
+            scope.launch { reconnectNow() }
+        }
+    }
+
+    fun isChatVisible(chatId: Long): Boolean = foreground && activeChatId.value == chatId
+
     private val _activeChatId = MutableStateFlow<Long?>(null)
     val activeChatId: StateFlow<Long?> = _activeChatId.asStateFlow()
 
     private val _events = MutableSharedFlow<UpdateEventDto>(extraBufferCapacity = 256)
     val events: SharedFlow<UpdateEventDto> = _events.asSharedFlow()
 
-    private val listener = object : MaxEventListener {
-        override fun onEvent(event: UpdateEventDto) {
-            _events.tryEmit(event)
-            scope.launch {
-                handleUpdateEvent(event)
+    private val sessionMutex = Mutex()
+    private var consumer: Job? = null
+
+    // Each native client owns a queue. Late callbacks cannot reach its successor.
+    private suspend fun replaceListener(): MaxEventListener {
+        consumer?.cancelAndJoin()
+        val updates = Channel<UpdateEventDto>(Channel.UNLIMITED)
+        consumer = scope.launch {
+            for (event in updates) {
+                try {
+                    _events.emit(event)
+                    handleUpdateEvent(event)
+                    if (event is UpdateEventDto.SessionExpired) break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    Log.w("MaxRepository", "Could not apply a session update")
+                }
             }
+        }.also { job -> job.invokeOnCompletion { updates.cancel() } }
+        return object : MaxEventListener {
+            override fun onEvent(event: UpdateEventDto) {
+                updates.trySend(event)
+            }
+        }
+    }
+
+    private suspend fun <T> connect(block: suspend (MaxEventListener) -> T): T {
+        val listener = replaceListener()
+        _connectionState.value = ConnectionStateDto.Connecting
+        _sessionExpired.value = false
+        try {
+            return block(listener)
+        } catch (e: Exception) {
+            consumer?.cancel()
+            _connectionState.value = ConnectionStateDto.Disconnected
+            throw e
         }
     }
 
@@ -145,11 +191,11 @@ class MaxRepository(
         _sessionExpired.value = false
     }
 
-    suspend fun connectWithSavedSession() {
+    suspend fun connectWithSavedSession() = sessionMutex.withLock {
+        if (_isLoggedIn.value) return@withLock
         val b = ensureBridge()
-        _connectionState.value = ConnectionStateDto.Connecting
-        _sessionExpired.value = false
-        b.connect(listener)
+        connect { b.connect(it) }
+        _connectionState.value = b.connectionState()
         _isLoggedIn.value = true
         _myUserId.value = b.myUserId()
         _myDisplayName.value = b.myDisplayName()
@@ -157,11 +203,9 @@ class MaxRepository(
         measurePing()
     }
 
-    suspend fun connectForAuth(): AuthStateDto {
+    suspend fun connectForAuth(): AuthStateDto = sessionMutex.withLock {
         val b = ensureBridge()
-        _connectionState.value = ConnectionStateDto.Connecting
-        _sessionExpired.value = false
-        return b.connectForAuth(listener)
+        connect { b.connectForAuth(it) }
     }
 
     suspend fun requestAuthCode(phone: String, resend: Boolean = false): AuthStateDto {
@@ -200,11 +244,23 @@ class MaxRepository(
         measurePing()
     }
 
+    private val reconnectMutex = Mutex()
+
     suspend fun reconnectNow() {
         val b = bridge ?: return
-        runCatching {
-            b.updateOptions(_settings.value.toClientOptions())
-            b.reconnectNow()
+        if (!reconnectMutex.tryLock()) return
+        try {
+            sessionMutex.withLock {
+                if (!_isLoggedIn.value) return
+                b.updateOptions(_settings.value.toClientOptions())
+                b.reconnectNow()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            _connectionState.value = ConnectionStateDto.Disconnected
+        } finally {
+            reconnectMutex.unlock()
         }
     }
 
@@ -397,8 +453,10 @@ class MaxRepository(
         return ensureBridge().rawRpcJson(opcode.toUShort(), jsonBody)
     }
 
-    suspend fun logout() {
+    suspend fun logout() = sessionMutex.withLock {
         ensureBridge().logout()
+        consumer?.cancelAndJoin()
+        consumer = null
         _activeChatId.value = null
         _typingByChat.value = emptyMap()
         _pingMs.value = null
@@ -483,7 +541,7 @@ class MaxRepository(
                 _sessionExpired.value = true
                 _isLoggedIn.value = false
             }
-            is UpdateEventDto.Error -> Unit
+            is UpdateEventDto.Error -> Log.w("MaxRepository", "SDK reported an update error")
         }
     }
 }
