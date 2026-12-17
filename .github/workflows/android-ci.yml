@@ -56,15 +56,24 @@ jobs:
       - name: Run JVM tests and assemble debug APK
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
-      - name: Check the APK contains the arm64 Rust bridge
+      - name: Verify the debug APK and record provenance
         run: |
           unzip -Z1 app/build/outputs/apk/debug/app-debug.apk \
             | grep -Fx 'lib/arm64-v8a/libmax_android_ffi.so'
+
+          cd app/build/outputs/apk/debug
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app-debug.apk
+          sha256sum app-debug.apk > app-debug.apk.sha256
+          echo "android=$GITHUB_SHA" > revisions.txt
+          jq -r '.packages[] | select(.name == "max-client") | "sdk=" + .source' "$RUNNER_TEMP/bridge.json" >> revisions.txt
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: maxgram-debug-arm64-v8a
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/app-debug.apk.sha256
+            app/build/outputs/apk/debug/revisions.txt
           if-no-files-found: error
           retention-days: 7
