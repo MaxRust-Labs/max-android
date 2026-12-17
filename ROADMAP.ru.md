@@ -6,7 +6,7 @@
 
 ## Ближайший выпуск · [0.2.0](docs/roadmap/0.2.0.ru.md)
 
-Android 0.2.0 (`versionCode = 3`) · MaxRust `v0.2.0`. Задачи #1–#3 охватывают публикацию исходников, перенос моста и воспроизводимую сборку в Linux CI; проверки на реальном устройстве и тестовом аккаунте остаются открытыми в #4–#8 до публикации финального тега и релиза `v0.2.0`.
+Android 0.2.0 (`versionCode = 3`) · MaxRust `v0.2.0`. Этап 0.2.0 (#1–#8) завершён: проверены сборка в Linux CI, `scripts/smoke_apk.py` и работа на физическом устройстве `arm64-v8a` с тестовым аккаунтом (вход без `MaxServer`, список чатов и история, устойчивость на мобильной сети, сохранение сессии при перезапуске и выход). Следующий цикл: [0.3.0](docs/roadmap/0.3.0.ru.md).
 
 [0.1.1](https://github.com/MaxRust-Labs/max-android/issues/1) · [0.1.2](https://github.com/MaxRust-Labs/max-android/issues/2) · [0.1.3](https://github.com/MaxRust-Labs/max-android/issues/3) · [0.1.4](https://github.com/MaxRust-Labs/max-android/issues/4) · [0.1.5](https://github.com/MaxRust-Labs/max-android/issues/5) · [0.1.6](https://github.com/MaxRust-Labs/max-android/issues/6) · [0.1.7](https://github.com/MaxRust-Labs/max-android/issues/7) · [0.2.0](https://github.com/MaxRust-Labs/max-android/issues/8) · [max-rust#1](https://github.com/MaxRust-Labs/max-rust/issues/1)
 
