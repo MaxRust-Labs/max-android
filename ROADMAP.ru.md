@@ -6,7 +6,7 @@
 
 ## Ближайший выпуск · [0.2.0](docs/roadmap/0.2.0.ru.md)
 
-Срез на 17.12.2026 · Android 0.1.0, MaxRust v0.1.2, коммит 60078e4. Закрыты #1–#2. Открыты #3–#8. CI уже собирает debug APK и проверяет сессии и стикеры офлайн. Осталось подтвердить сборку и поведение на устройстве, перейти на проверенный SDK 0.2.x и опубликовать APK с инструкцией.
+Android 0.1.7-preview.1 · MaxRust v0.1.2. Закрыты #1–#2. В #3–#8 остаются проверки и выпуск. Для предварительной сборки добавлены проверка зависимостей, обработка ошибок выхода, последовательная доставка событий и контрольная сумма APK. Выпуск 0.2.0 требует проверенного SDK 0.2.x и проверки на устройстве.
 
 [0.1.1](https://github.com/MaxRust-Labs/max-android/issues/1) · [0.1.2](https://github.com/MaxRust-Labs/max-android/issues/2) · [0.1.3](https://github.com/MaxRust-Labs/max-android/issues/3) · [0.1.4](https://github.com/MaxRust-Labs/max-android/issues/4) · [0.1.5](https://github.com/MaxRust-Labs/max-android/issues/5) · [0.1.6](https://github.com/MaxRust-Labs/max-android/issues/6) · [0.1.7](https://github.com/MaxRust-Labs/max-android/issues/7) · [0.2.0](https://github.com/MaxRust-Labs/max-android/issues/8) · [max-rust#1](https://github.com/MaxRust-Labs/max-rust/issues/1)
 

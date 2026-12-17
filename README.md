@@ -17,7 +17,7 @@
 An independent Android client for MAX built with **Kotlin, Jetpack Compose and Rust**. MaxGram connects directly through the MaxRust SDK and does not require MaxServer.
 
 > [!IMPORTANT]
-> **Prototype 0.1.0.** MaxGram is unofficial and is not affiliated with or endorsed by MAX or VK. The build below creates a debug APK, not a release.
+> **Preview 0.1.7-preview.1.** MaxGram is unofficial and is not affiliated with or endorsed by MAX or VK. The build below creates a debug APK, not a release.
 
 ---
 
@@ -70,3 +70,13 @@ Passing these tests does not verify connectivity or startup on a physical Androi
 | :--- | :--- |
 | [ROADMAP.md](./ROADMAP.md) | Android milestones and release criteria |
 | [MaxRust architecture](https://github.com/MaxRust-Labs/max-rust/blob/main/docs/architecture.md) | SDK crate boundaries and how the client works |
+
+## Debug APK smoke test
+
+Use Python 3.11+ and adb with a dedicated test device without an account. Extract the MaxGram Android CI artifact. The script checks the arm64 library and the checksum when the .sha256 file is present, installs over a compatible debug build and checks the login screen twice without requesting a code. A mismatched signature fails installation. No app data is cleared.
+
+```sh
+python scripts/smoke_apk.py --serial SERIAL path/to/app-debug.apk
+```
+
+Before release manually check login, chats, history, network loss, background and reconnect with a test account. Sign out and restart to verify login is required. Keep account data out of CI.

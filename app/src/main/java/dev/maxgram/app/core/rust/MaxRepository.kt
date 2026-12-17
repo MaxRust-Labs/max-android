@@ -184,7 +184,7 @@ class MaxRepository(
         }
     }
 
-    suspend fun hasSavedSession(): Boolean = ensureBridge().hasSavedSession()
+    suspend fun hasSavedSession(): Boolean = !_sessionExpired.value && ensureBridge().hasSavedSession()
 
     suspend fun importSessionJson(json: String) {
         ensureBridge().importSessionJson(json)
@@ -196,11 +196,9 @@ class MaxRepository(
         val b = ensureBridge()
         connect { b.connect(it) }
         _connectionState.value = b.connectionState()
-        _isLoggedIn.value = true
-        _myUserId.value = b.myUserId()
-        _myDisplayName.value = b.myDisplayName()
-        refreshChatsAndFolders()
-        measurePing()
+        val uid = b.myUserId()
+        val name = b.myDisplayName()
+        if (!_sessionExpired.value) onAuthLoggedIn(uid, name)
     }
 
     suspend fun connectForAuth(): AuthStateDto = sessionMutex.withLock {
@@ -457,11 +455,15 @@ class MaxRepository(
         ensureBridge().logout()
         consumer?.cancelAndJoin()
         consumer = null
+        clearAccountState(expired = false)
+    }
+
+    private fun clearAccountState(expired: Boolean) {
         _activeChatId.value = null
         _typingByChat.value = emptyMap()
         _pingMs.value = null
         _myDisplayName.value = "MaxGram"
-        _sessionExpired.value = false
+        _sessionExpired.value = expired
         _isLoggedIn.value = false
         _chats.value = emptyList()
         _folders.value = emptyList()
@@ -537,10 +539,7 @@ class MaxRepository(
                     _messagesByChat.update { it + (event.chatId to reloaded) }
                 }
             }
-            is UpdateEventDto.SessionExpired -> {
-                _sessionExpired.value = true
-                _isLoggedIn.value = false
-            }
+            is UpdateEventDto.SessionExpired -> clearAccountState(expired = true)
             is UpdateEventDto.Error -> Log.w("MaxRepository", "SDK reported an update error")
         }
     }

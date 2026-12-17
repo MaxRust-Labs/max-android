@@ -45,7 +45,7 @@ class MaxForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -68,6 +68,10 @@ class MaxForegroundService : Service() {
 
         serviceScope.launch {
             repo.events.collect { event ->
+                if (event is UpdateEventDto.SessionExpired) {
+                    stopSelf()
+                    return@collect
+                }
                 if (event is UpdateEventDto.NewMessage) {
                     val msg = event.message
                     val isActive = repo.isChatVisible(event.chatId)

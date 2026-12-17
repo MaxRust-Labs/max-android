@@ -6,7 +6,7 @@ Build a responsive Kotlin and Compose client for MAX with Telegram-style navigat
 
 ## Next release · [0.2.0](docs/roadmap/0.2.0.md)
 
-Snapshot 2026-12-17 · Android 0.1.0, MaxRust v0.1.2, commit 60078e4. Issues #1–#2 closed, #3–#8 open. CI builds a debug APK and checks sessions and stickers offline. Verify build and device behavior, integrate a tested 0.2.x SDK and publish the APK with instructions.
+Android 0.1.7-preview.1 · MaxRust v0.1.2. Issues #1–#2 closed. Verification and release remain open in #3–#8. Preview adds dependency verification, logout error handling, ordered event delivery and APK checksums. Release 0.2.0 requires a tested 0.2.x SDK and device verification.
 
 [0.1.1](https://github.com/MaxRust-Labs/max-android/issues/1) · [0.1.2](https://github.com/MaxRust-Labs/max-android/issues/2) · [0.1.3](https://github.com/MaxRust-Labs/max-android/issues/3) · [0.1.4](https://github.com/MaxRust-Labs/max-android/issues/4) · [0.1.5](https://github.com/MaxRust-Labs/max-android/issues/5) · [0.1.6](https://github.com/MaxRust-Labs/max-android/issues/6) · [0.1.7](https://github.com/MaxRust-Labs/max-android/issues/7) · [0.2.0](https://github.com/MaxRust-Labs/max-android/issues/8) · [max-rust#1](https://github.com/MaxRust-Labs/max-rust/issues/1)
 
