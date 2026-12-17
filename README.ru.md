@@ -17,7 +17,7 @@
 Независимый клиент MAX для Android на **Kotlin, Jetpack Compose и Rust**. MaxGram подключается напрямую через MaxRust SDK и не требует MaxServer.
 
 > [!IMPORTANT]
-> **Предварительная сборка 0.1.7-preview.1.** MaxGram не связан с MAX или VK и не одобрен ими. Команды ниже собирают отладочный APK, а не релиз.
+> **Сборка 0.2.0 (отладочная).** MaxGram не связан с MAX или VK и не одобрен ими. Команды ниже собирают отладочный APK, а не подписанный релиз.
 
 ---
 
@@ -50,7 +50,7 @@ cargo install cargo-ndk --locked
 | [app](./app) | Android-приложение, интерфейс на Compose и JVM-тесты |
 | [rust/max-android-ffi](./rust/max-android-ffi) | Мост между Rust SDK и Kotlin через UniFFI |
 | [app/build.gradle.kts](./app/build.gradle.kts) | Сборка моста через `cargo-ndk`, генерация биндингов и упаковка нативной библиотеки |
-| [MaxRust SDK](https://github.com/MaxRust-Labs/max-rust) | Мобильный протокол и клиентский рантайм; сейчас закреплён на `v0.1.2` |
+| [MaxRust SDK](https://github.com/MaxRust-Labs/max-rust) | Мобильный протокол и клиентский рантайм; сейчас закреплён на `v0.2.0` |
 
 ## Проверка без аккаунта MAX
 
@@ -60,7 +60,7 @@ cargo install cargo-ndk --locked
 
 JVM-тесты не проверяют подключение к MAX и запуск сборки на реальном телефоне.
 
-**Пути в Windows:** если линкер NDK не открывает файлы Rust из пути с кириллицей, передай `-PrustSysroot=<путь>` с псевдонимом без кириллицы для каталога из `rustc --print sysroot`.
+**Пути в Windows:** если линкер NDK или воркер тестов Gradle не открывает файлы из пути с кириллицей, передай `-PrustSysroot=<путь>` с псевдонимом без кириллицы для `rustc --print sysroot` и `-g <путь_без_кириллицы>` (например, junction на `.gradle`).
 
 ## Документация
 

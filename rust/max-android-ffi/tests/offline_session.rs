@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use max_android_ffi::{create_bridge, ClientOptionsDto};
+use max_android_ffi::{create_bridge, ClientOptionsDto, FfiError, ResourceProfileDto};
 use max_core::SessionRecord;
 
 struct TempDir(PathBuf);
@@ -40,6 +40,10 @@ async fn imported_session_survives_reopen_but_logout_clears_it() {
         proxy_url: None,
         device_preset: String::new(),
         preserve_deleted_messages: false,
+        resource_profile: ResourceProfileDto::Compact,
+        connect_timeout_secs: Some(15),
+        request_timeout_secs: Some(20),
+        max_reconnect_attempts: None,
     };
 
     let bridge = create_bridge(options.clone()).await.expect("open empty store");
@@ -67,6 +71,10 @@ async fn imported_session_survives_reopen_but_logout_clears_it() {
     drop(reopened);
 
     let after_logout = create_bridge(options).await.expect("reopen signed-out store");
+    assert!(matches!(
+        after_logout.reconnect_now().await,
+        Err(FfiError::NotConnected { .. })
+    ));
     after_logout.logout().await.expect("idempotent logout");
     assert!(!after_logout.has_saved_session().await.expect("check logout persisted"));
 }

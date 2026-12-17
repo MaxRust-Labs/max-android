@@ -1070,7 +1070,7 @@ checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
 
 [[package]]
 name = "max-android-ffi"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "android_logger",
  "log",
@@ -1092,8 +1092,8 @@ dependencies = [
 
 [[package]]
 name = "max-client"
-version = "0.1.2"
-source = "git+https://github.com/MaxRust-Labs/max-rust.git?tag=v0.1.2#2cd04e56c5e06cdc297607bb3ef90b3e72f09124"
+version = "0.2.0"
+source = "git+https://github.com/MaxRust-Labs/max-rust.git?tag=v0.2.0#15195330bc47bfe8f0ae22fea9f485bba1e4a49f"
 dependencies = [
  "bytes",
  "chacha20poly1305",
@@ -1119,8 +1119,8 @@ dependencies = [
 
 [[package]]
 name = "max-core"
-version = "0.1.2"
-source = "git+https://github.com/MaxRust-Labs/max-rust.git?tag=v0.1.2#2cd04e56c5e06cdc297607bb3ef90b3e72f09124"
+version = "0.2.0"
+source = "git+https://github.com/MaxRust-Labs/max-rust.git?tag=v0.2.0#15195330bc47bfe8f0ae22fea9f485bba1e4a49f"
 dependencies = [
  "max-integrity",
  "max-proto",
@@ -1132,8 +1132,8 @@ dependencies = [
 
 [[package]]
 name = "max-integrity"
-version = "0.1.2"
-source = "git+https://github.com/MaxRust-Labs/max-rust.git?tag=v0.1.2#2cd04e56c5e06cdc297607bb3ef90b3e72f09124"
+version = "0.2.0"
+source = "git+https://github.com/MaxRust-Labs/max-rust.git?tag=v0.2.0#15195330bc47bfe8f0ae22fea9f485bba1e4a49f"
 dependencies = [
  "sha2",
  "thiserror",
@@ -1142,8 +1142,8 @@ dependencies = [
 
 [[package]]
 name = "max-proto"
-version = "0.1.2"
-source = "git+https://github.com/MaxRust-Labs/max-rust.git?tag=v0.1.2#2cd04e56c5e06cdc297607bb3ef90b3e72f09124"
+version = "0.2.0"
+source = "git+https://github.com/MaxRust-Labs/max-rust.git?tag=v0.2.0#15195330bc47bfe8f0ae22fea9f485bba1e4a49f"
 dependencies = [
  "bytes",
  "lz4_flex",
@@ -1156,8 +1156,8 @@ dependencies = [
 
 [[package]]
 name = "max-transport-native"
-version = "0.1.2"
-source = "git+https://github.com/MaxRust-Labs/max-rust.git?tag=v0.1.2#2cd04e56c5e06cdc297607bb3ef90b3e72f09124"
+version = "0.2.0"
+source = "git+https://github.com/MaxRust-Labs/max-rust.git?tag=v0.2.0#15195330bc47bfe8f0ae22fea9f485bba1e4a49f"
 dependencies = [
  "max-proto",
  "rustls",

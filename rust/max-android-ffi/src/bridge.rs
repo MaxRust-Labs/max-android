@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Once};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use max_client::{
-    AuthCheckpoint, AuthOutcome, CachedMessage, ClientCache, MaxClient, SendMessageBuilder,
-    SqliteStore, Update,
+    AuthCheckpoint, AuthOutcome, CachedMessage, ClientCache, ConnectionState, MaxClient,
+    SendMessageBuilder, SqliteStore, Update,
 };
 use max_core::IntegrityBaseline;
 use max_proto::payload::{Message, OutgoingAttach};
@@ -211,6 +211,11 @@ impl MaxAndroidBridge {
 
     pub async fn reconnect_now(&self) -> Result<(), FfiError> {
         let client = self.require_client().await?;
+        if client.connection_state() == ConnectionState::Disconnected {
+            return Err(FfiError::NotConnected {
+                detail: "Client actor is stopped; reconnect requires connect()".to_owned(),
+            });
+        }
         client.reconnect_now();
         Ok(())
     }
@@ -782,7 +787,18 @@ impl MaxAndroidBridge {
         let mut builder = MaxClient::builder()
             .sqlite_store(sqlite.clone())
             .device_preset(parse_device_preset(&opts.device_preset))
-            .preserve_deleted_messages(opts.preserve_deleted_messages);
+            .preserve_deleted_messages(opts.preserve_deleted_messages)
+            .resource_profile(opts.resource_profile.into());
+
+        if let Some(secs) = opts.connect_timeout_secs.filter(|&s| s > 0) {
+            builder = builder.connect_timeout(Duration::from_secs(u64::from(secs)));
+        }
+        if let Some(secs) = opts.request_timeout_secs.filter(|&s| s > 0) {
+            builder = builder.request_timeout(Duration::from_secs(u64::from(secs)));
+        }
+        if let Some(limit) = opts.max_reconnect_attempts {
+            builder = builder.max_reconnect_attempts(limit as usize);
+        }
 
         if let Some(proxy) = opts.proxy_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             builder = builder.proxy_url(proxy)?;

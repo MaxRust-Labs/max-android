@@ -21,4 +21,12 @@ class ReadableNetworkErrorTest {
 
         assertEquals(detail, error.readableMessage())
     }
+
+    @Test
+    fun overloadedFailureKeepsItsOwnDetail() {
+        val detail = "client request capacity reached"
+        val error = FfiException.Overloaded(detail = detail)
+
+        assertEquals(detail, error.readableMessage())
+    }
 }

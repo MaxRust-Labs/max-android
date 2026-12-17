@@ -9,6 +9,7 @@ fun Throwable.readableMessage(): String = when (this) {
     is FfiException.NotConnected -> detail
     is FfiException.Storage -> detail
     is FfiException.InvalidArgument -> detail
+    is FfiException.Overloaded -> detail
     is FfiException.Internal -> detail
     else -> message ?: toString()
 }

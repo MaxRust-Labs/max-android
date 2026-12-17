@@ -37,6 +37,17 @@ enum class DevicePresetOption(val id: String, val label: String) {
     }
 }
 
+enum class ResourceProfileOption(val id: String, val label: String) {
+    COMPACT("compact", "Compact (128 сообщений/чат)"),
+    STANDARD("standard", "Standard (512 сообщений/чат)"),
+    DESKTOP("desktop", "Desktop (2048 сообщений/чат)");
+
+    companion object {
+        fun fromId(id: String?): ResourceProfileOption =
+            entries.firstOrNull { it.id == id } ?: COMPACT
+    }
+}
+
 data class AppSettings(
     val theme: ThemePreset = ThemePreset.MIDNIGHT,
     val ghost: GhostModeConfig = GhostModeConfig(),
@@ -44,6 +55,7 @@ data class AppSettings(
     val stripExif: Boolean = true,
     val proxyUrl: String = "",
     val devicePreset: DevicePresetOption = DevicePresetOption.PIXEL_8,
+    val resourceProfile: ResourceProfileOption = ResourceProfileOption.COMPACT,
     val quickReactionEmoji: String = "❤️",
 )
 
@@ -59,6 +71,7 @@ class AppPreferences(private val context: Context) {
         val STRIP_EXIF = booleanPreferencesKey("strip_exif")
         val PROXY_URL = stringPreferencesKey("proxy_url")
         val DEVICE_PRESET = stringPreferencesKey("device_preset")
+        val RESOURCE_PROFILE = stringPreferencesKey("resource_profile")
         val QUICK_REACTION = stringPreferencesKey("quick_reaction")
     }
 
@@ -91,6 +104,7 @@ class AppPreferences(private val context: Context) {
             stripExif = prefs[Keys.STRIP_EXIF] ?: true,
             proxyUrl = prefs[Keys.PROXY_URL] ?: "",
             devicePreset = DevicePresetOption.fromId(prefs[Keys.DEVICE_PRESET]),
+            resourceProfile = ResourceProfileOption.fromId(prefs[Keys.RESOURCE_PROFILE]),
             quickReactionEmoji = prefs[Keys.QUICK_REACTION] ?: "❤️",
         )
     }
@@ -148,6 +162,10 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setDevicePreset(preset: DevicePresetOption) {
         context.dataStore.edit { it[Keys.DEVICE_PRESET] = preset.id }
+    }
+
+    suspend fun setResourceProfile(profile: ResourceProfileOption) {
+        context.dataStore.edit { it[Keys.RESOURCE_PROFILE] = profile.id }
     }
 
     suspend fun setQuickReaction(emoji: String) {

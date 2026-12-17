@@ -17,7 +17,7 @@
 An independent Android client for MAX built with **Kotlin, Jetpack Compose and Rust**. MaxGram connects directly through the MaxRust SDK and does not require MaxServer.
 
 > [!IMPORTANT]
-> **Preview 0.1.7-preview.1.** MaxGram is unofficial and is not affiliated with or endorsed by MAX or VK. The build below creates a debug APK, not a release.
+> **Version 0.2.0 (debug build).** MaxGram is unofficial and is not affiliated with or endorsed by MAX or VK. The build below creates a debug APK, not a signed release.
 
 ---
 
@@ -50,7 +50,7 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. On Wind
 | [app](./app) | Android app, Compose UI and JVM tests |
 | [rust/max-android-ffi](./rust/max-android-ffi) | Rust bridge that exposes the SDK to Kotlin through UniFFI |
 | [app/build.gradle.kts](./app/build.gradle.kts) | Builds the bridge with `cargo-ndk`, generates bindings and packages the native library |
-| [MaxRust SDK](https://github.com/MaxRust-Labs/max-rust) | Mobile protocol and client runtime; currently pinned to `v0.1.2` |
+| [MaxRust SDK](https://github.com/MaxRust-Labs/max-rust) | Mobile protocol and client runtime; currently pinned to `v0.2.0` |
 
 ## Build & Verification
 
@@ -62,7 +62,7 @@ Run the existing JVM tests without signing into MAX:
 
 Passing these tests does not verify connectivity or startup on a physical Android device.
 
-**Windows paths:** if the NDK linker cannot open Rust files under a non-ASCII path, pass `-PrustSysroot=<path>` to Gradle with an ASCII alias for the directory reported by `rustc --print sysroot`.
+**Windows paths:** if the NDK linker or Gradle test worker cannot open files under a non-ASCII user path, pass `-PrustSysroot=<path>` with an ASCII alias for `rustc --print sysroot` and `-g <ascii_gradle_home>` (for example, an NTFS junction to `.gradle`).
 
 ## Documentation
 

@@ -4,17 +4,20 @@ import android.content.Context
 import android.util.Log
 import dev.maxgram.app.core.prefs.AppPreferences
 import dev.maxgram.app.core.prefs.AppSettings
+import dev.maxgram.app.core.prefs.ResourceProfileOption
 import dev.maxgram.app.core.rust.uniffi.AuthStateDto
 import dev.maxgram.app.core.rust.uniffi.ChatDto
 import dev.maxgram.app.core.rust.uniffi.ClientOptionsDto
 import dev.maxgram.app.core.rust.uniffi.ConnectionStateDto
 import dev.maxgram.app.core.rust.uniffi.EditHistoryEntryDto
+import dev.maxgram.app.core.rust.uniffi.FfiException
 import dev.maxgram.app.core.rust.uniffi.FolderDto
 import dev.maxgram.app.core.rust.uniffi.FtsSearchHitDto
 import dev.maxgram.app.core.rust.uniffi.IntegrityInfoDto
 import dev.maxgram.app.core.rust.uniffi.MaxAndroidBridge
 import dev.maxgram.app.core.rust.uniffi.MaxEventListener
 import dev.maxgram.app.core.rust.uniffi.MessageDto
+import dev.maxgram.app.core.rust.uniffi.ResourceProfileDto
 import dev.maxgram.app.core.rust.uniffi.UpdateEventDto
 import dev.maxgram.app.core.rust.uniffi.createBridge
 import dev.maxgram.app.core.rust.uniffi.initAndroidLogging
@@ -100,6 +103,7 @@ class MaxRepository(
 
     private val sessionMutex = Mutex()
     private var consumer: Job? = null
+    private var appliedConnectOptions: ClientOptionsDto? = null
 
     // Each native client owns a queue. Late callbacks cannot reach its successor.
     private suspend fun replaceListener(): MaxEventListener {
@@ -147,7 +151,8 @@ class MaxRepository(
                 val b = bridge
                 if (b != null && (prev.proxyUrl != newSettings.proxyUrl ||
                         prev.devicePreset != newSettings.devicePreset ||
-                        prev.preserveDeletedMessages != newSettings.preserveDeletedMessages)
+                        prev.preserveDeletedMessages != newSettings.preserveDeletedMessages ||
+                        prev.resourceProfile != newSettings.resourceProfile)
                 ) {
                     b.updateOptions(newSettings.toClientOptions())
                 }
@@ -165,11 +170,21 @@ class MaxRepository(
         return File(dir, "max_session.db").absolutePath
     }
 
+    private fun ResourceProfileOption.toDto(): ResourceProfileDto = when (this) {
+        ResourceProfileOption.COMPACT -> ResourceProfileDto.COMPACT
+        ResourceProfileOption.STANDARD -> ResourceProfileDto.STANDARD
+        ResourceProfileOption.DESKTOP -> ResourceProfileDto.DESKTOP
+    }
+
     private fun AppSettings.toClientOptions(): ClientOptionsDto = ClientOptionsDto(
         dbPath = dbFilePath(),
         proxyUrl = proxyUrl.trim().takeIf { it.isNotEmpty() },
         devicePreset = devicePreset.id,
         preserveDeletedMessages = preserveDeletedMessages,
+        resourceProfile = resourceProfile.toDto(),
+        connectTimeoutSecs = 15u,
+        requestTimeoutSecs = 20u,
+        maxReconnectAttempts = null,
     )
 
     private suspend fun ensureBridge(): MaxAndroidBridge {
@@ -194,7 +209,10 @@ class MaxRepository(
     suspend fun connectWithSavedSession() = sessionMutex.withLock {
         if (_isLoggedIn.value) return@withLock
         val b = ensureBridge()
+        val opts = _settings.value.toClientOptions()
+        b.updateOptions(opts)
         connect { b.connect(it) }
+        appliedConnectOptions = opts
         _connectionState.value = b.connectionState()
         val uid = b.myUserId()
         val name = b.myDisplayName()
@@ -203,7 +221,11 @@ class MaxRepository(
 
     suspend fun connectForAuth(): AuthStateDto = sessionMutex.withLock {
         val b = ensureBridge()
-        connect { b.connectForAuth(it) }
+        val opts = _settings.value.toClientOptions()
+        b.updateOptions(opts)
+        connect { b.connectForAuth(it) }.also {
+            appliedConnectOptions = opts
+        }
     }
 
     suspend fun requestAuthCode(phone: String, resend: Boolean = false): AuthStateDto {
@@ -250,8 +272,24 @@ class MaxRepository(
         try {
             sessionMutex.withLock {
                 if (!_isLoggedIn.value) return
-                b.updateOptions(_settings.value.toClientOptions())
-                b.reconnectNow()
+                val opts = _settings.value.toClientOptions()
+                b.updateOptions(opts)
+                val needsFreshClient =
+                    b.connectionState() is ConnectionStateDto.Disconnected ||
+                        appliedConnectOptions != opts
+                if (needsFreshClient) {
+                    connect { b.connect(it) }
+                    appliedConnectOptions = opts
+                    _connectionState.value = b.connectionState()
+                } else {
+                    try {
+                        b.reconnectNow()
+                    } catch (_: FfiException.NotConnected) {
+                        connect { b.connect(it) }
+                        appliedConnectOptions = opts
+                        _connectionState.value = b.connectionState()
+                    }
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -459,6 +497,7 @@ class MaxRepository(
     }
 
     private fun clearAccountState(expired: Boolean) {
+        appliedConnectOptions = null
         _activeChatId.value = null
         _typingByChat.value = emptyMap()
         _pingMs.value = null

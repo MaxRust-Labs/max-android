@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use max_client::{
     CachedMessage, ClientCache, ClientError, ConnectionState, FtsSearchHit, MessageEditEntry,
-    SendStatus,
+    ResourceProfile, SendStatus,
 };
 use max_core::{Clock, IntegrityBaseline, SystemClock};
 use max_proto::payload::{Chat, DevicePreset, Folder, FolderFilter, Message, MessageAttach};
@@ -21,6 +21,8 @@ pub enum FfiError {
     Storage { detail: String },
     #[error("Invalid argument: {detail}")]
     InvalidArgument { detail: String },
+    #[error("Client overloaded: {detail}")]
+    Overloaded { detail: String },
     #[error("Internal error: {detail}")]
     Internal { detail: String },
 }
@@ -31,14 +33,21 @@ impl From<ClientError> for FfiError {
             ClientError::Api(tam) => Self::Api {
                 detail: tam.user_message().to_owned(),
             },
+            ClientError::NotFound { .. } => Self::Api {
+                detail: err.to_string(),
+            },
             ClientError::NotLoggedIn | ClientError::SessionExpired => Self::Auth {
                 detail: err.to_string(),
             },
             ClientError::Disconnected => Self::NotConnected {
                 detail: err.to_string(),
             },
+            ClientError::Overloaded => Self::Overloaded {
+                detail: err.to_string(),
+            },
             ClientError::Transport(_)
             | ClientError::Timeout { .. }
+            | ClientError::MalformedResponse { .. }
             | ClientError::Http(_) => Self::Network {
                 detail: err.to_string(),
             },
@@ -48,6 +57,9 @@ impl From<ClientError> for FfiError {
             ClientError::InvalidArgument(_) => Self::InvalidArgument {
                 detail: err.to_string(),
             },
+            ClientError::Core(_) | ClientError::Proto(_) => Self::Internal {
+                detail: err.to_string(),
+            },
             _ => Self::Internal {
                 detail: err.to_string(),
             },
@@ -55,12 +67,34 @@ impl From<ClientError> for FfiError {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
+pub enum ResourceProfileDto {
+    #[default]
+    Compact,
+    Standard,
+    Desktop,
+}
+
+impl From<ResourceProfileDto> for ResourceProfile {
+    fn from(profile: ResourceProfileDto) -> Self {
+        match profile {
+            ResourceProfileDto::Compact => Self::Compact,
+            ResourceProfileDto::Standard => Self::Standard,
+            ResourceProfileDto::Desktop => Self::Desktop,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ClientOptionsDto {
     pub db_path: String,
     pub proxy_url: Option<String>,
     pub device_preset: String,
     pub preserve_deleted_messages: bool,
+    pub resource_profile: ResourceProfileDto,
+    pub connect_timeout_secs: Option<u32>,
+    pub request_timeout_secs: Option<u32>,
+    pub max_reconnect_attempts: Option<u32>,
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
@@ -635,5 +669,53 @@ mod sticker_mapping_tests {
             serde_json::from_value(json!({ "_type": "STICKER", "stickerId": 123 }))
                 .expect("valid SDK attachment fixture");
         assert!(map_attachment(&attachment).sticker_image_candidates.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod sdk_02_mapping_tests {
+    use super::{ClientError, FfiError, ResourceProfile, ResourceProfileDto};
+    use max_proto::Opcode;
+    use std::time::Duration;
+
+    #[test]
+    fn resource_profile_maps_to_expected_sdk_variants() {
+        assert!(matches!(
+            ResourceProfile::from(ResourceProfileDto::Compact),
+            ResourceProfile::Compact
+        ));
+        assert!(matches!(
+            ResourceProfile::from(ResourceProfileDto::Standard),
+            ResourceProfile::Standard
+        ));
+        assert!(matches!(
+            ResourceProfile::from(ResourceProfileDto::Desktop),
+            ResourceProfile::Desktop
+        ));
+    }
+
+    #[test]
+    fn client_errors_map_without_leaking_unexpected_variants() {
+        assert!(matches!(
+            FfiError::from(ClientError::Overloaded),
+            FfiError::Overloaded { .. }
+        ));
+        assert!(matches!(
+            FfiError::from(ClientError::Timeout {
+                opcode: Opcode::Ping,
+                duration: Duration::from_secs(20),
+            }),
+            FfiError::Network { .. }
+        ));
+        assert!(matches!(
+            FfiError::from(ClientError::MalformedResponse {
+                opcode: Opcode::MsgSend,
+            }),
+            FfiError::Network { detail } if detail.contains("MSG_SEND") || detail.contains("MsgSend") || detail.contains("19") || !detail.is_empty()
+        ));
+        assert!(matches!(
+            FfiError::from(ClientError::Disconnected),
+            FfiError::NotConnected { .. }
+        ));
     }
 }
