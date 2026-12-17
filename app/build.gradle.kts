@@ -104,6 +104,10 @@ val buildRustAndroid = tasks.register<Exec>("buildRustAndroid") {
     workingDir(bridge)
     inputs.files(fileTree(bridge) { exclude("target/**") })
     inputs.property("ndkVersion", android.ndkVersion!!)
+    inputs.property("rustSysroot", rustSysroot.orElse(""))
+    inputs.property("rustCompiler", providers.exec {
+        commandLine("rustc", "-vV")
+    }.standardOutput.asText)
     outputs.dir(nativeDir)
     doFirst { environment("ANDROID_NDK_HOME", ndkHome.get().asFile.absolutePath) }
     commandLine("cargo", "ndk", "-t", "arm64-v8a", "-P", "29", "-o",
