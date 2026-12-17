@@ -454,6 +454,10 @@ class ChatViewModel(
         }
     }
 
+    fun showFileOpenError() {
+        _errorBanner.value = "Не удалось открыть файл на устройстве"
+    }
+
     fun clearError() {
         _errorBanner.value = null
     }
