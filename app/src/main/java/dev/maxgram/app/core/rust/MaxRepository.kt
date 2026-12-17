@@ -227,6 +227,10 @@ class MaxRepository(
         return b.listChats(filter, folderId)
     }
 
+    // Search context is intentionally not merged with the live timeline: there may be a gap.
+    suspend fun readLocalSearchPage(chatId: Long, beforeTimeMs: Long): List<MessageDto> =
+        ensureBridge().getMessagesLocal(chatId, beforeTimeMs, 60)
+
     suspend fun loadLocalMessages(chatId: Long, beforeTimeMs: Long? = null, limit: Long = 50): List<MessageDto> {
         val b = ensureBridge()
         val loaded = b.getMessagesLocal(chatId, beforeTimeMs, limit)

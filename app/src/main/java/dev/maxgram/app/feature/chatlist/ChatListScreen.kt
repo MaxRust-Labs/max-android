@@ -99,6 +99,7 @@ import java.time.format.DateTimeFormatter
 fun ChatListScreen(
     viewModel: ChatListViewModel,
     onOpenChat: (Long) -> Unit,
+    onOpenSearchHit: (FtsSearchHitDto) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDevTools: () -> Unit,
 ) {
@@ -431,7 +432,7 @@ fun ChatListScreen(
                             SectionHeader("Сообщения в локальном FTS5 (${state.ftsHits.size})")
                         }
                         items(state.ftsHits, key = { "fts_${it.chatId}_${it.messageId}" }) { hit ->
-                            FtsHitRow(hit = hit, onClick = { onOpenChat(hit.chatId) })
+                            FtsHitRow(hit = hit, onClick = { onOpenSearchHit(hit) })
                         }
                     }
                     if (matchedChats.isEmpty() && state.ftsHits.isEmpty()) {

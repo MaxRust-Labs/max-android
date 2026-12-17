@@ -160,8 +160,19 @@ fun ChatScreen(
         if (uri != null) viewModel.sendFileUri(uri)
     }
 
+    val searchTarget = state.searchTargetId
+    val inSearchContext = searchTarget != null
+    val displayedItems = if (inSearchContext) state.searchItems else state.items
+    val searchIndex = remember(searchTarget, state.searchItems) {
+        searchTarget?.let { id -> searchTargetIndex(state.searchItems.map { it.message.id }, id) }
+    }
+    LaunchedEffect(searchTarget, searchIndex) {
+        if (searchIndex != null) listState.scrollToItem(searchIndex)
+    }
+
     // Trigger upward pagination when scrolled near the oldest visible item (end of reversed list)
-    LaunchedEffect(listState, state.items.size) {
+    LaunchedEffect(listState, state.items.size, inSearchContext) {
+        if (inSearchContext) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
             .collect { lastVisible ->
                 val total = state.items.size
@@ -171,7 +182,7 @@ fun ChatScreen(
             }
     }
 
-    val reversedItems = remember(state.items) { state.items.asReversed() }
+    val reversedItems = remember(displayedItems) { displayedItems.asReversed() }
 
     Scaffold(
         containerColor = colors.chatBackground,
@@ -265,6 +276,17 @@ fun ChatScreen(
                         }
                     }
 
+                    if (inSearchContext) {
+                        TextButton(onClick = viewModel::openLatestFromSearch, enabled = !state.loadingSearch) {
+                            Text(
+                                when {
+                                    state.loadingSearch -> "Открываю сообщение…"
+                                    searchIndex == null -> "Сообщение недоступно · к последним"
+                                    else -> "Результат поиска · к последним"
+                                },
+                            )
+                        }
+                    }
                     state.errorBanner?.let { err ->
                         Row(
                             modifier = Modifier
@@ -297,182 +319,184 @@ fun ChatScreen(
             }
         },
         bottomBar = {
-            Surface(
-                color = colors.surfaceBar.copy(alpha = 0.94f),
-                tonalElevation = 3.dp,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .imePadding(),
+            if (!inSearchContext) {
+                Surface(
+                    color = colors.surfaceBar.copy(alpha = 0.94f),
+                    tonalElevation = 3.dp,
                 ) {
-                    val replyOrEdit = state.editingMessage ?: state.replyingTo
-                    if (replyOrEdit != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(colors.surfaceCard.copy(alpha = 0.7f))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = if (state.editingMessage != null) Icons.Rounded.Edit else Icons.AutoMirrored.Rounded.Reply,
-                                contentDescription = null,
-                                tint = colors.accent,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (state.editingMessage != null) {
-                                        "Редактирование"
-                                    } else {
-                                        "Ответ ${replyOrEdit.senderName}"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.accent,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = replyOrEdit.text.ifBlank {
-                                        replyOrEdit.attaches.firstOrNull()?.badge ?: "Сообщение"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.secondaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            IconButton(onClick = viewModel::cancelReplyOrEdit) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "Отмена",
-                                    tint = colors.secondaryText,
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.Bottom,
+                            .navigationBarsPadding()
+                            .imePadding(),
                     ) {
-                        Box {
-                            IconButton(onClick = { showAttachMenu = true }) {
-                                Icon(
-                                    Icons.Rounded.AttachFile,
-                                    contentDescription = "Вложение",
-                                    tint = colors.secondaryText,
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showAttachMenu,
-                                onDismissRequest = { showAttachMenu = false },
-                            ) {
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
-                                    text = {
-                                        Text(
-                                            if (state.settings.stripExif) "Фото (EXIF очищен)" else "Фото",
-                                        )
-                                    },
-                                    onClick = {
-                                        showAttachMenu = false
-                                        photoPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                        )
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
-                                    text = { Text("Файл") },
-                                    onClick = {
-                                        showAttachMenu = false
-                                        filePicker.launch(arrayOf("*/*"))
-                                    },
-                                )
-                            }
-                        }
-
-                        TextField(
-                            value = state.composerText,
-                            onValueChange = viewModel::onComposerTextChanged,
-                            placeholder = { Text("Сообщение (или /silent ...)") },
-                            maxLines = 5,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                focusedTextColor = colors.primaryText,
-                                unfocusedTextColor = colors.primaryText,
-                                focusedPlaceholderColor = colors.secondaryText,
-                                unfocusedPlaceholderColor = colors.secondaryText,
-                            ),
-                            modifier = Modifier.weight(1f),
-                        )
-
-                        Box {
-                            Box(
+                        val replyOrEdit = state.editingMessage ?: state.replyingTo
+                        if (replyOrEdit != null) {
+                            Row(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (state.composerText.isNotBlank()) colors.accent else Color.Transparent,
-                                    )
-                                    .combinedClickable(
-                                        enabled = state.composerText.isNotBlank() && !state.isSending,
-                                        onClick = { viewModel.send() },
-                                        onLongClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            showSendMenu = true
-                                        },
-                                    ),
-                                contentAlignment = Alignment.Center,
+                                    .fillMaxWidth()
+                                    .background(colors.surfaceCard.copy(alpha = 0.7f))
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (state.isSending) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = colors.onAccent,
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                                        contentDescription = "Отправить",
-                                        tint = if (state.composerText.isNotBlank()) {
-                                            colors.onAccent
+                                Icon(
+                                    imageVector = if (state.editingMessage != null) Icons.Rounded.Edit else Icons.AutoMirrored.Rounded.Reply,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (state.editingMessage != null) {
+                                            "Редактирование"
                                         } else {
-                                            colors.secondaryText
+                                            "Ответ ${replyOrEdit.senderName}"
                                         },
-                                        modifier = Modifier.size(20.dp),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.accent,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = replyOrEdit.text.ifBlank {
+                                            replyOrEdit.attaches.firstOrNull()?.badge ?: "Сообщение"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.secondaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(onClick = viewModel::cancelReplyOrEdit) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Отмена",
+                                        tint = colors.secondaryText,
                                     )
                                 }
                             }
-
-                            DropdownMenu(
-                                expanded = showSendMenu,
-                                onDismissRequest = { showSendMenu = false },
-                            ) {
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Rounded.NotificationsOff, contentDescription = null) },
-                                    text = { Text("Отправить без звука") },
-                                    onClick = {
-                                        showSendMenu = false
-                                        viewModel.send(silent = true)
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Rounded.Schedule, contentDescription = null) },
-                                    text = { Text("Отправить позже") },
-                                    onClick = {
-                                        showSendMenu = false
-                                        showScheduleDialog = true
-                                    },
-                                )
+                        }
+    
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            Box {
+                                IconButton(onClick = { showAttachMenu = true }) {
+                                    Icon(
+                                        Icons.Rounded.AttachFile,
+                                        contentDescription = "Вложение",
+                                        tint = colors.secondaryText,
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showAttachMenu,
+                                    onDismissRequest = { showAttachMenu = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                        text = {
+                                            Text(
+                                                if (state.settings.stripExif) "Фото (EXIF очищен)" else "Фото",
+                                            )
+                                        },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            photoPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            )
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
+                                        text = { Text("Файл") },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            filePicker.launch(arrayOf("*/*"))
+                                        },
+                                    )
+                                }
+                            }
+    
+                            TextField(
+                                value = state.composerText,
+                                onValueChange = viewModel::onComposerTextChanged,
+                                placeholder = { Text("Сообщение (или /silent ...)") },
+                                maxLines = 5,
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    focusedTextColor = colors.primaryText,
+                                    unfocusedTextColor = colors.primaryText,
+                                    focusedPlaceholderColor = colors.secondaryText,
+                                    unfocusedPlaceholderColor = colors.secondaryText,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+    
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (state.composerText.isNotBlank()) colors.accent else Color.Transparent,
+                                        )
+                                        .combinedClickable(
+                                            enabled = state.composerText.isNotBlank() && !state.isSending,
+                                            onClick = { viewModel.send() },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                showSendMenu = true
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (state.isSending) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = colors.onAccent,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = "Отправить",
+                                            tint = if (state.composerText.isNotBlank()) {
+                                                colors.onAccent
+                                            } else {
+                                                colors.secondaryText
+                                            },
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+    
+                                DropdownMenu(
+                                    expanded = showSendMenu,
+                                    onDismissRequest = { showSendMenu = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.NotificationsOff, contentDescription = null) },
+                                        text = { Text("Отправить без звука") },
+                                        onClick = {
+                                            showSendMenu = false
+                                            viewModel.send(silent = true)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.Schedule, contentDescription = null) },
+                                        text = { Text("Отправить позже") },
+                                        onClick = {
+                                            showSendMenu = false
+                                            showScheduleDialog = true
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -485,12 +509,12 @@ fun ChatScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            if (state.items.isEmpty() && state.isLoadingHistory) {
+            if (state.loadingSearch || (displayedItems.isEmpty() && state.isLoadingHistory)) {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center),
                     color = colors.accent,
                 )
-            } else {
+            } else if (!inSearchContext || searchIndex != null) {
                 LazyColumn(
                     state = listState,
                     reverseLayout = true,
@@ -506,6 +530,8 @@ fun ChatScreen(
                         MessageBubbleRow(
                             item = item,
                             isGroupChat = state.chat?.chatType == "CHAT",
+                            interactive = !inSearchContext,
+                            selectedSearchHit = searchTarget == item.message.id,
                             onSwipeReply = { viewModel.startReply(item.message) },
                             onDoubleTap = { viewModel.reactQuick(item.message) },
                             onClick = { selectedMessage = item.message },
@@ -902,6 +928,8 @@ fun ChatScreen(
 private fun MessageBubbleRow(
     item: ChatMessageItem,
     isGroupChat: Boolean,
+    interactive: Boolean,
+    selectedSearchHit: Boolean,
     onSwipeReply: () -> Unit,
     onDoubleTap: () -> Unit,
     onClick: () -> Unit,
@@ -930,6 +958,7 @@ private fun MessageBubbleRow(
     )
 
     val bubbleBg = when {
+        selectedSearchHit -> colors.accent.copy(alpha = 0.30f)
         msg.isOutgoing -> colors.outgoingBubble
         else -> colors.incomingBubble
     }
@@ -941,8 +970,8 @@ private fun MessageBubbleRow(
                 top = if (meta.isFirstInGroup) 5.dp else 1.5.dp,
                 bottom = if (meta.isLastInGroup) 3.dp else 1.5.dp,
             )
-            .pointerInput(msg.id) {
-                if (!hasServerId) return@pointerInput
+            .pointerInput(msg.id, interactive) {
+                if (!hasServerId || !interactive) return@pointerInput
                 var triggered = false
                 detectHorizontalDragGestures(
                     onDragStart = { triggered = false },
@@ -1012,6 +1041,7 @@ private fun MessageBubbleRow(
                     .background(bubbleBg)
                     .then(antiDeleteModifier)
                     .combinedClickable(
+                        enabled = interactive,
                         onClick = onClick,
                         onDoubleClick = onDoubleTap.takeIf { hasServerId }?.let { react ->
                             {
@@ -1222,7 +1252,7 @@ private fun MessageBubbleRow(
                                 .background(
                                     if (r.isMine) colors.accent.copy(alpha = 0.28f) else colors.surfaceBar,
                                 )
-                                .clickable(enabled = hasServerId) { onReactionClick(r.emoji) }
+                                .clickable(enabled = hasServerId && interactive) { onReactionClick(r.emoji) }
                                 .padding(horizontal = 7.dp, vertical = 2.dp),
                         ) {
                             Text(

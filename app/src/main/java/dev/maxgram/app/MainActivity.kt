@@ -127,19 +127,28 @@ private fun MaxGramRootNav(
             ChatListScreen(
                 viewModel = vm,
                 onOpenChat = { chatId -> navController.navigate("chat/$chatId") },
+                onOpenSearchHit = { hit ->
+                    navController.navigate("chat/${hit.chatId}?messageId=${hit.messageId}&timeMs=${hit.timeMs}")
+                },
                 onOpenSettings = { navController.navigate("settings") },
                 onOpenDevTools = { navController.navigate("devtools") },
             )
         }
 
         composable(
-            route = "chat/{chatId}",
-            arguments = listOf(navArgument("chatId") { type = NavType.LongType }),
+            route = "chat/{chatId}?messageId={messageId}&timeMs={timeMs}",
+            arguments = listOf(
+                navArgument("chatId") { type = NavType.LongType },
+                navArgument("messageId") { type = NavType.LongType; defaultValue = 0L },
+                navArgument("timeMs") { type = NavType.LongType; defaultValue = 0L },
+            ),
         ) { backStackEntry ->
             val chatId = backStackEntry.arguments?.getLong("chatId") ?: 0L
+            val targetId = backStackEntry.arguments?.getLong("messageId") ?: 0L
+            val targetTime = backStackEntry.arguments?.getLong("timeMs") ?: 0L
             val vm: ChatViewModel = viewModel(
                 key = "chat_$chatId",
-                factory = ChatViewModel.Factory(chatId, app.repository, app.preferences, app),
+                factory = ChatViewModel.Factory(chatId, app.repository, app.preferences, app, targetId, targetTime),
             )
             ChatScreen(
                 viewModel = vm,

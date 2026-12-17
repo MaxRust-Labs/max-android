@@ -46,6 +46,9 @@ data class ChatUiState(
     val editHistoryEntries: List<EditHistoryEntryDto> = emptyList(),
     val editHistoryTarget: MessageDto? = null,
     val errorBanner: String? = null,
+    val searchTargetId: Long? = null,
+    val searchItems: List<ChatMessageItem> = emptyList(),
+    val loadingSearch: Boolean = false,
 )
 
 class ChatViewModel(
@@ -53,6 +56,8 @@ class ChatViewModel(
     private val repository: MaxRepository,
     private val preferences: AppPreferences,
     private val appContext: Context,
+    private val searchMessageId: Long = 0L,
+    private val searchTimeMs: Long = 0L,
 ) : ViewModel() {
 
     private val composerSend = ComposerSendGuard()
@@ -68,7 +73,13 @@ class ChatViewModel(
     private var lastTypingSentMs = 0L
     private var reachedRemoteEnd = false
 
-    private val _uiState = MutableStateFlow(ChatUiState(chatId = chatId))
+    private val _uiState = MutableStateFlow(
+        ChatUiState(
+            chatId = chatId,
+            searchTargetId = searchMessageId.takeIf { it != 0L },
+            loadingSearch = searchMessageId != 0L,
+        ),
+    )
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
     init {
@@ -150,6 +161,31 @@ class ChatViewModel(
             }
         }
 
+        if (searchMessageId == 0L) loadInitial() else loadSearchContext()
+    }
+
+    private fun loadSearchContext() {
+        viewModelScope.launch {
+            val page = try {
+                repository.readLocalSearchPage(chatId, searchTimeMs.coerceAtMost(Long.MAX_VALUE - 1) + 1)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val sorted = page.sortedWith(compareBy<MessageDto> { it.timeMs }.thenBy { it.id })
+            val meta = MessageGrouping.compute(sorted.map { GroupingInput(it.id, it.senderId, it.timeMs) })
+            _uiState.update { state ->
+                state.copy(
+                    searchItems = sorted.zip(meta) { m, group -> ChatMessageItem(m, group) },
+                    loadingSearch = false,
+                )
+            }
+        }
+    }
+
+    fun openLatestFromSearch() {
+        _uiState.update { it.copy(searchTargetId = null, searchItems = emptyList(), loadingSearch = false) }
         loadInitial()
     }
 
@@ -459,10 +495,12 @@ class ChatViewModel(
         private val repository: MaxRepository,
         private val preferences: AppPreferences,
         private val appContext: Context,
+        private val searchMessageId: Long = 0L,
+        private val searchTimeMs: Long = 0L,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return ChatViewModel(chatId, repository, preferences, appContext) as T
+            return ChatViewModel(chatId, repository, preferences, appContext, searchMessageId, searchTimeMs) as T
         }
     }
 }
