@@ -47,6 +47,12 @@ async fn imported_session_survives_reopen_but_logout_clears_it() {
 
     // Never call connect: only local persistence is under test.
     let mut fixture = SessionRecord::new_random(1_700_000_000_000);
+    fixture.login_token = Some("   ".to_owned());
+    assert!(bridge
+        .import_session_json(serde_json::to_string(&fixture).unwrap())
+        .await
+        .is_err());
+    assert!(!bridge.has_saved_session().await.unwrap());
     fixture.login_token = Some("offline-session-test-fixture".to_owned());
     bridge
         .import_session_json(serde_json::to_string(&fixture).expect("encode synthetic session"))
@@ -61,5 +67,6 @@ async fn imported_session_survives_reopen_but_logout_clears_it() {
     drop(reopened);
 
     let after_logout = create_bridge(options).await.expect("reopen signed-out store");
+    after_logout.logout().await.expect("idempotent logout");
     assert!(!after_logout.has_saved_session().await.expect("check logout persisted"));
 }

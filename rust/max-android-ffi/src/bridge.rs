@@ -87,7 +87,7 @@ impl MaxAndroidBridge {
             .map_err(|e| FfiError::Storage {
                 detail: e.to_string(),
             })?;
-        Ok(rec.and_then(|r| r.login_token).is_some())
+        Ok(rec.and_then(|r| r.login_token).is_some_and(|t| !t.trim().is_empty()))
     }
 
     pub async fn import_session_json(&self, json: String) -> Result<(), FfiError> {
@@ -95,7 +95,7 @@ impl MaxAndroidBridge {
             serde_json::from_str(&json).map_err(|e| FfiError::InvalidArgument {
                 detail: format!("Invalid max.session.json: {e}"),
             })?;
-        if rec.login_token.as_deref().unwrap_or("").is_empty() {
+        if rec.login_token.as_deref().unwrap_or("").trim().is_empty() {
             return Err(FfiError::InvalidArgument {
                 detail: "Session JSON does not contain a login_token".to_owned(),
             });
@@ -757,14 +757,19 @@ impl MaxAndroidBridge {
 
     pub async fn logout(&self) -> Result<(), FfiError> {
         if let Some(client) = self.client.read().await.clone() {
-            let _ = client.sessions().logout().await;
+            // A stalled server must not prevent local sign-out.
+            let sessions = client.sessions();
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), sessions.logout()).await;
         }
         self.stop_existing().await;
         let sqlite = self.sqlite.read().await.clone();
-        if let Ok(Some(mut rec)) = sqlite.load_session_async().await {
+        let storage_error = |e: max_client::StoreError| FfiError::Storage {
+            detail: e.to_string(),
+        };
+        if let Some(mut rec) = sqlite.load_session_async().await.map_err(storage_error)? {
             rec.login_token = None;
             rec.auth_checkpoint = None;
-            let _ = sqlite.save_session_async(&rec).await;
+            sqlite.save_session_async(&rec).await.map_err(storage_error)?;
         }
         Ok(())
     }
@@ -804,6 +809,7 @@ impl MaxAndroidBridge {
     async fn stop_existing(&self) {
         if let Some(handle) = self.forwarder.write().await.take() {
             handle.abort();
+            let _ = handle.await;
         }
         if let Some(old) = self.client.write().await.take() {
             old.shutdown().await;

@@ -255,7 +255,17 @@ fun SettingsScreen(
             Button(
                 onClick = {
                     scope.launch {
-                        repository.logout()
+                        try {
+                            repository.logout()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            android.widget.Toast.makeText(
+                                context, "Не удалось удалить сессию. Повторите выход.",
+                                android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                            return@launch
+                        }
                         onLoggedOut()
                     }
                 },

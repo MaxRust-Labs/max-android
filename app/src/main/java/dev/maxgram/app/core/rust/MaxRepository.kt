@@ -398,7 +398,12 @@ class MaxRepository(
     }
 
     suspend fun logout() {
-        runCatching { bridge?.logout() }
+        ensureBridge().logout()
+        _activeChatId.value = null
+        _typingByChat.value = emptyMap()
+        _pingMs.value = null
+        _myDisplayName.value = "MaxGram"
+        _sessionExpired.value = false
         _isLoggedIn.value = false
         _chats.value = emptyList()
         _folders.value = emptyList()
