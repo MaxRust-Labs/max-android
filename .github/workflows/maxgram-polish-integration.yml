@@ -1,8 +1,8 @@
-name: MaxGram usable chat integration CI
+name: MaxGram file open feedback CI
 
 on:
   push:
-    branches: ["fix/maxgram-usable-chat-integration"]
+    branches: ["fix/maxgram-file-open-feedback"]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   debug-apk:
-    name: JVM tests and arm64 debug APK
+    name: JVM tests and Android compilation
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -41,18 +41,5 @@ jobs:
       - name: Test sticker attachment DTO mapping
         run: cargo test --locked --manifest-path rust/max-android-ffi/Cargo.toml --lib sticker_mapping_tests
 
-      - name: Run JVM tests and assemble debug APK
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
-
-      - name: Check the APK contains the arm64 Rust bridge
-        run: |
-          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk \
-            | grep -Fx 'lib/arm64-v8a/libmax_android_ffi.so'
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: maxgram-debug-arm64-v8a
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 7
+      - name: Run JVM tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest

@@ -513,7 +513,7 @@ fun ChatScreen(
                             onPhotoClick = { url -> fullscreenPhotoUrl = url },
                             onFileClick = { fileId ->
                                 viewModel.openFileDownloadUrl(fileId, item.message.id) { url ->
-                                    runCatching {
+                                    launchFileViewer(onFailure = viewModel::showFileOpenError) {
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                     }
                                 }
