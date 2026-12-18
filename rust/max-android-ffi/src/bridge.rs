@@ -14,10 +14,11 @@ use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use crate::dto::{
-    chat_matches_folder, map_chat, map_folder, map_message, map_raw_message, now_millis,
-    parse_device_preset, AuthStateDto, ChatDto, ClientOptionsDto, ConnectionStateDto,
-    EditHistoryEntryDto, FfiError, FolderDto, FtsSearchHitDto, IntegrityInfoDto, MessageDto,
-    UpdateEventDto,
+    chat_matches_folder, map_chat, map_folder, map_message, map_raw_message, map_reaction_info,
+    map_reactions_for_message, now_millis, parse_device_preset, resolve_reactions_changed,
+    resolve_you_reacted, AuthStateDto, ChatDto, ClientOptionsDto, ConnectionStateDto,
+    EditHistoryEntryDto, FfiError, FolderDto, FtsSearchHitDto, IntegrityInfoDto,
+    MessageCursorDto, MessageDto, ReactionCounterDto, UpdateEventDto,
 };
 
 static LOG_INIT: Once = Once::new();
@@ -260,6 +261,37 @@ impl MaxAndroidBridge {
             .unwrap_or_else(|| "MaxGram".to_owned())
     }
 
+    pub async fn my_avatar_url(&self) -> Option<String> {
+        let guard = self.client.read().await;
+        guard
+            .as_ref()
+            .and_then(|c| c.cache().read().unwrap().my_avatar_url())
+    }
+
+    pub async fn get_message_raw_json(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+    ) -> Result<String, FfiError> {
+        if let Some(client) = self.client.read().await.clone() {
+            let cache = client.cache().read().unwrap();
+            if let Some(cm) = cache
+                .messages
+                .get(&chat_id)
+                .and_then(|list| list.iter().find(|m| m.msg.id == message_id))
+            {
+                return Ok(serde_json::to_string_pretty(&cm.msg).unwrap_or_default());
+            }
+        }
+        let sqlite = self.sqlite.read().await.clone();
+        if let Ok(rows) = sqlite.list_messages_paginated(chat_id, None, 200).await {
+            if let Some(cm) = rows.into_iter().find(|m| m.msg.id == message_id) {
+                return Ok(serde_json::to_string_pretty(&cm.msg).unwrap_or_default());
+            }
+        }
+        Ok(String::new())
+    }
+
     pub async fn list_chats(&self, filter: String, folder_id: Option<String>) -> Vec<ChatDto> {
         let Some(client) = self.client.read().await.clone() else {
             return Vec::new();
@@ -333,6 +365,72 @@ impl MaxAndroidBridge {
         Ok(self.list_folders().await)
     }
 
+    pub async fn get_chat(&self, chat_id: i64) -> Result<Option<ChatDto>, FfiError> {
+        let now_ms = now_millis();
+        let now_inst = Instant::now();
+        let client_opt = self.client.read().await.clone();
+        if let Some(client) = client_opt {
+            {
+                let cache = client.cache().read().unwrap();
+                if let Some(chat) = cache.chats.get(&chat_id) {
+                    return Ok(Some(map_chat(&cache, chat, now_ms, now_inst)));
+                }
+            }
+            let sqlite = self.sqlite.read().await.clone();
+            if let Some(chat) = sqlite.get_chat(chat_id).await.map_err(|e| FfiError::Storage {
+                detail: e.to_string(),
+            })? {
+                let mut cache = client.cache().write().unwrap();
+                cache.upsert_chat(chat.clone());
+                return Ok(Some(map_chat(&cache, &chat, now_ms, now_inst)));
+            }
+            Ok(None)
+        } else {
+            let sqlite = self.sqlite.read().await.clone();
+            let empty_cache = ClientCache::new();
+            Ok(sqlite
+                .get_chat(chat_id)
+                .await
+                .map_err(|e| FfiError::Storage {
+                    detail: e.to_string(),
+                })?
+                .map(|c| map_chat(&empty_cache, &c, now_ms, now_inst)))
+        }
+    }
+
+    pub async fn get_chats_by_ids(&self, chat_ids: Vec<i64>) -> Result<Vec<ChatDto>, FfiError> {
+        let mut out = Vec::with_capacity(chat_ids.len());
+        for cid in chat_ids {
+            if let Some(chat) = self.get_chat(cid).await? {
+                out.push(chat);
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn fetch_chats_info(&self, chat_ids: Vec<i64>) -> Result<Vec<ChatDto>, FfiError> {
+        let client = self.require_client().await?;
+        let resp = client.chats().info(chat_ids).await?;
+        let now_ms = now_millis();
+        let now_inst = Instant::now();
+        let cache = client.cache().read().unwrap();
+        Ok(resp
+            .chats
+            .iter()
+            .map(|c| map_chat(&cache, c, now_ms, now_inst))
+            .collect())
+    }
+
+    pub async fn get_folders_by_ids(
+        &self,
+        folder_ids: Vec<String>,
+    ) -> Result<Vec<FolderDto>, FfiError> {
+        let client = self.require_client().await?;
+        let resp = client.folders().get_by_ids(folder_ids).await?;
+        let cache = client.cache().read().unwrap();
+        Ok(resp.folders.iter().map(|f| map_folder(&cache, f)).collect())
+    }
+
     pub async fn get_messages_local(
         &self,
         chat_id: i64,
@@ -373,17 +471,58 @@ impl MaxAndroidBridge {
                     });
                 }
             }
-            Ok(rows
-                .iter()
-                .map(|cm| map_message(&cache, chat_id, cm))
-                .collect())
+            Ok(self.map_cached_messages(Some(&cache), chat_id, &rows))
         } else {
-            let empty_cache = ClientCache::new();
-            Ok(rows
-                .iter()
-                .map(|cm| map_message(&empty_cache, chat_id, cm))
-                .collect())
+            Ok(self.map_cached_messages(None, chat_id, &rows))
         }
+    }
+
+    pub async fn get_messages_local_after(
+        &self,
+        chat_id: i64,
+        after_time_ms: i64,
+        limit: i64,
+    ) -> Result<Vec<MessageDto>, FfiError> {
+        let sqlite = self.sqlite.read().await.clone();
+        let rows = sqlite
+            .list_messages_after(chat_id, after_time_ms, limit)
+            .await
+            .map_err(|e| FfiError::Storage {
+                detail: e.to_string(),
+            })?;
+        self.map_rows_with_optional_client(chat_id, &rows).await
+    }
+
+    pub async fn get_messages_local_before_cursor(
+        &self,
+        chat_id: i64,
+        cursor: Option<MessageCursorDto>,
+        limit: i64,
+    ) -> Result<Vec<MessageDto>, FfiError> {
+        let sqlite = self.sqlite.read().await.clone();
+        let rows = sqlite
+            .list_messages_before_cursor(chat_id, cursor.map(Into::into), limit)
+            .await
+            .map_err(|e| FfiError::Storage {
+                detail: e.to_string(),
+            })?;
+        self.map_rows_with_optional_client(chat_id, &rows).await
+    }
+
+    pub async fn get_messages_local_after_cursor(
+        &self,
+        chat_id: i64,
+        cursor: MessageCursorDto,
+        limit: i64,
+    ) -> Result<Vec<MessageDto>, FfiError> {
+        let sqlite = self.sqlite.read().await.clone();
+        let rows = sqlite
+            .list_messages_after_cursor(chat_id, cursor.into(), limit)
+            .await
+            .map_err(|e| FfiError::Storage {
+                detail: e.to_string(),
+            })?;
+        self.map_rows_with_optional_client(chat_id, &rows).await
     }
 
     pub async fn fetch_chat_history(
@@ -391,11 +530,12 @@ impl MaxAndroidBridge {
         chat_id: i64,
         from_ms: i64,
         backward: i32,
+        forward: i32,
     ) -> Result<Vec<MessageDto>, FfiError> {
         let client = self.require_client().await?;
         let resp = client
             .messages()
-            .history(chat_id, from_ms, backward, 0)
+            .history(chat_id, from_ms, backward, forward)
             .await?;
         let _ = client.contacts().resolve_missing_from_cache().await;
         let cache = client.cache().read().unwrap();
@@ -407,6 +547,12 @@ impl MaxAndroidBridge {
             .collect())
     }
 
+    pub async fn reconcile_after_lag(&self, active_chat_id: Option<i64>) -> Result<(), FfiError> {
+        let client = self.require_client().await?;
+        client.reconcile_after_lag(active_chat_id).await?;
+        Ok(())
+    }
+
     pub async fn send_text_message(
         &self,
         chat_id: i64,
@@ -414,9 +560,13 @@ impl MaxAndroidBridge {
         reply_to_id: Option<i64>,
         silent: bool,
         schedule_at_ms: Option<i64>,
+        cid: Option<i64>,
     ) -> Result<MessageDto, FfiError> {
         let client = self.require_client().await?;
         let mut builder = SendMessageBuilder::new(chat_id).text(text.clone());
+        if let Some(c) = cid {
+            builder = builder.cid(c);
+        }
         if let Some(rid) = reply_to_id {
             builder = builder.reply_to(rid);
         }
@@ -441,12 +591,22 @@ impl MaxAndroidBridge {
                 resolved_chat,
                 &CachedMessage::sent(Message {
                     text,
+                    cid,
                     time: now_millis(),
                     sender: cache.my_id,
                     ..Default::default()
                 }),
             ))
         }
+    }
+
+    pub async fn retry_outbox_message(
+        &self,
+        chat_id: i64,
+        cid: i64,
+    ) -> Result<bool, FfiError> {
+        let client = self.require_client().await?;
+        Ok(client.messages().retry_outbox(chat_id, cid).await?)
     }
 
     pub async fn edit_message(
@@ -489,7 +649,15 @@ impl MaxAndroidBridge {
             .delete(chat_id, message_ids.clone(), for_me)
             .await?;
         let sqlite = self.sqlite.read().await.clone();
-        let _ = sqlite.delete_messages(chat_id, &message_ids).await;
+        sqlite
+            .delete_messages(chat_id, &message_ids)
+            .await
+            .map_err(|err| {
+                warn!("SQLite delete_messages failed for chat {chat_id}: {err}");
+                FfiError::Storage {
+                    detail: err.to_string(),
+                }
+            })?;
         Ok(())
     }
 
@@ -566,16 +734,28 @@ impl MaxAndroidBridge {
         chat_id: i64,
         message_id: i64,
         emoji: String,
-    ) -> Result<(), FfiError> {
+    ) -> Result<Vec<ReactionCounterDto>, FfiError> {
         let client = self.require_client().await?;
-        let _ = client.messages().react(chat_id, message_id, emoji).await?;
-        Ok(())
+        let resp = client.messages().react(chat_id, message_id, emoji).await?;
+        if let Some(info) = resp.reaction_info.as_ref() {
+            return Ok(map_reaction_info(Some(info)));
+        }
+        let cache = client.cache().read().unwrap();
+        Ok(map_reactions_for_message(&cache, chat_id, message_id))
     }
 
-    pub async fn cancel_reaction(&self, chat_id: i64, message_id: i64) -> Result<(), FfiError> {
+    pub async fn cancel_reaction(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+    ) -> Result<Vec<ReactionCounterDto>, FfiError> {
         let client = self.require_client().await?;
-        let _ = client.messages().cancel_reaction(chat_id, message_id).await?;
-        Ok(())
+        let resp = client.messages().cancel_reaction(chat_id, message_id).await?;
+        if let Some(info) = resp.reaction_info.as_ref() {
+            return Ok(map_reaction_info(Some(info)));
+        }
+        let cache = client.cache().read().unwrap();
+        Ok(map_reactions_for_message(&cache, chat_id, message_id))
     }
 
     pub async fn mark_read(
@@ -790,6 +970,18 @@ impl MaxAndroidBridge {
             .preserve_deleted_messages(opts.preserve_deleted_messages)
             .resource_profile(opts.resource_profile.into());
 
+        if let Some(ua) = opts.user_agent {
+            builder = builder.user_agent(ua.into());
+        }
+        if let Some(did) = opts
+            .device_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            builder = builder.device_id(did);
+        }
+
         if let Some(secs) = opts.connect_timeout_secs.filter(|&s| s > 0) {
             builder = builder.connect_timeout(Duration::from_secs(u64::from(secs)));
         }
@@ -810,6 +1002,35 @@ impl MaxAndroidBridge {
         }
 
         Ok(builder)
+    }
+
+    async fn map_rows_with_optional_client(
+        &self,
+        chat_id: i64,
+        rows: &[CachedMessage],
+    ) -> Result<Vec<MessageDto>, FfiError> {
+        let client_opt = self.client.read().await.clone();
+        if let Some(client) = client_opt {
+            let cache = client.cache().read().unwrap();
+            Ok(self.map_cached_messages(Some(&cache), chat_id, rows))
+        } else {
+            Ok(self.map_cached_messages(None, chat_id, rows))
+        }
+    }
+
+    fn map_cached_messages(
+        &self,
+        cache: Option<&ClientCache>,
+        chat_id: i64,
+        rows: &[CachedMessage],
+    ) -> Vec<MessageDto> {
+        match cache {
+            Some(c) => rows.iter().map(|cm| map_message(c, chat_id, cm)).collect(),
+            None => {
+                let empty = ClientCache::new();
+                rows.iter().map(|cm| map_message(&empty, chat_id, cm)).collect()
+            }
+        }
     }
 
     async fn require_client(&self) -> Result<MaxClient, FfiError> {
@@ -878,16 +1099,54 @@ impl MaxAndroidBridge {
                             let l_bg = Arc::clone(&listener);
                             let s_bg = sqlite.clone();
                             tokio::spawn(async move {
-                                let _ = c_bg.contacts().resolve_missing_from_cache().await;
+                                let mut resolved_ids = std::collections::HashSet::new();
+                                if let Ok(sync_resp) = c_bg.contacts().sync(0).await {
+                                    for c in sync_resp.contacts {
+                                        resolved_ids.insert(c.id);
+                                    }
+                                }
+                                if let Ok(resolved) = c_bg.contacts().resolve_missing_from_cache().await {
+                                    for c in resolved {
+                                        resolved_ids.insert(c.id);
+                                    }
+                                }
+                                let (my_id_now, my_name_now, my_avatar_now) = {
+                                    let cache = c_bg.cache().read().unwrap();
+                                    let n = if !cache.my_name.is_empty() {
+                                        cache.my_name.clone()
+                                    } else if cache.my_id != 0 {
+                                        cache.contact_name(cache.my_id)
+                                    } else {
+                                        "MaxGram".to_owned()
+                                    };
+                                    (cache.my_id, n, cache.my_avatar_url())
+                                };
+                                if my_id_now != 0 {
+                                    l_bg.on_event(UpdateEventDto::ProfileUpdated {
+                                        user_id: my_id_now,
+                                        display_name: my_name_now,
+                                        avatar_url: my_avatar_now,
+                                    });
+                                }
+                                if !resolved_ids.is_empty() {
+                                    emit_chats_for_resolved_contacts(&c_bg, &l_bg, &resolved_ids);
+                                }
                                 let sync = c_bg.cache().read().unwrap().folder_sync;
                                 if let Ok(f_resp) = c_bg.folders().list(sync).await {
-                                    let _ = s_bg
+                                    if let Err(err) = s_bg
                                         .save_folders(
                                             f_resp.folder_sync,
                                             &f_resp.folders,
                                             &f_resp.folders_order,
                                         )
-                                        .await;
+                                        .await
+                                    {
+                                        warn!("SQLite save_folders failed after login: {err}");
+                                        l_bg.on_event(UpdateEventDto::StorageError {
+                                            operation: "save_folders".to_owned(),
+                                            message: err.to_string(),
+                                        });
+                                    }
                                     l_bg.on_event(UpdateEventDto::FoldersUpdated);
                                 }
                             });
@@ -903,8 +1162,15 @@ impl MaxAndroidBridge {
                                 is_silent: notif.invisible,
                             });
                             let c_bg = client_for_loop.clone();
+                            let l_bg = Arc::clone(&listener);
                             tokio::spawn(async move {
-                                let _ = c_bg.contacts().resolve_missing_from_cache().await;
+                                if let Ok(resolved) = c_bg.contacts().resolve_missing_from_cache().await {
+                                    if !resolved.is_empty() {
+                                        let ids: std::collections::HashSet<i64> =
+                                            resolved.into_iter().map(|c| c.id).collect();
+                                        emit_chats_for_resolved_contacts(&c_bg, &l_bg, &ids);
+                                    }
+                                }
                             });
                         }
                         Update::MessageEdited { chat_id, message } => {
@@ -922,6 +1188,7 @@ impl MaxAndroidBridge {
                                 chat_id: del.chat_id,
                                 message_ids: del.message_ids,
                                 preserved: preserve,
+                                deleted_at_ms: now_millis(),
                             });
                         }
                         Update::Typing(t) => {
@@ -937,7 +1204,11 @@ impl MaxAndroidBridge {
                             });
                         }
                         Update::ChatUpdated(chat) => {
-                            listener.on_event(UpdateEventDto::ChatUpdated { chat_id: chat.id });
+                            let chat_dto = {
+                                let cache = client_for_loop.cache().read().unwrap();
+                                map_chat(&cache, &chat, now_millis(), Instant::now())
+                            };
+                            listener.on_event(UpdateEventDto::ChatUpdated { chat: chat_dto });
                         }
                         Update::ReadMark(mark) => {
                             listener.on_event(UpdateEventDto::ReadMark {
@@ -948,21 +1219,38 @@ impl MaxAndroidBridge {
                             });
                         }
                         Update::ReactionsChanged(r) => {
+                            let reactions = {
+                                let cache = client_for_loop.cache().read().unwrap();
+                                resolve_reactions_changed(&cache, &r)
+                            };
                             listener.on_event(UpdateEventDto::ReactionsChanged {
                                 chat_id: r.chat_id,
                                 message_id: r.message_id,
+                                reactions,
                             });
                         }
                         Update::YouReacted(r) => {
+                            let reactions = {
+                                let cache = client_for_loop.cache().read().unwrap();
+                                resolve_you_reacted(&cache, &r)
+                            };
                             listener.on_event(UpdateEventDto::ReactionsChanged {
                                 chat_id: r.chat_id,
                                 message_id: r.message_id,
+                                reactions,
                             });
                         }
                         Update::FoldersUpdated(f) => {
-                            let _ = sqlite
+                            if let Err(err) = sqlite
                                 .save_folders(f.folder_sync, &f.folders, &f.folders_order)
-                                .await;
+                                .await
+                            {
+                                warn!("SQLite save_folders failed on FoldersUpdated: {err}");
+                                listener.on_event(UpdateEventDto::StorageError {
+                                    operation: "save_folders".to_owned(),
+                                    message: err.to_string(),
+                                });
+                            }
                             listener.on_event(UpdateEventDto::FoldersUpdated);
                         }
                         Update::Presence(p) => {
@@ -972,16 +1260,107 @@ impl MaxAndroidBridge {
                                 is_online: online,
                             });
                         }
+                        Update::OutboxConfirmed {
+                            chat_id,
+                            cid,
+                            message,
+                        } => {
+                            let msg_dto = {
+                                let cache = client_for_loop.cache().read().unwrap();
+                                map_raw_message(&cache, chat_id, &message)
+                            };
+                            listener.on_event(UpdateEventDto::OutboxConfirmed {
+                                chat_id,
+                                cid,
+                                message: msg_dto,
+                            });
+                        }
+                        Update::OutboxFailed {
+                            chat_id,
+                            cid,
+                            reason,
+                            permanent,
+                        } => {
+                            listener.on_event(UpdateEventDto::OutboxFailed {
+                                chat_id,
+                                cid,
+                                reason,
+                                permanent,
+                            });
+                        }
                         Update::SessionExpired => {
                             listener.on_event(UpdateEventDto::SessionExpired);
+                        }
+                        Update::StorageError { operation, error } => {
+                            listener.on_event(UpdateEventDto::StorageError {
+                                operation,
+                                message: error,
+                            });
                         }
                         Update::Error { error, .. } => {
                             listener.on_event(UpdateEventDto::Error { message: error });
                         }
-                        _ => {}
+                        Update::ProfileUpdated(p) => {
+                            let (uid, name, avatar) = {
+                                let cache = client_for_loop.cache().read().unwrap();
+                                (
+                                    p.profile.contact.id,
+                                    p.profile.contact.display_name(),
+                                    p.profile
+                                        .contact
+                                        .base_url
+                                        .clone()
+                                        .or_else(|| p.profile.contact.base_raw_url.clone())
+                                        .or_else(|| cache.my_avatar_url()),
+                                )
+                            };
+                            listener.on_event(UpdateEventDto::ProfileUpdated {
+                                user_id: uid,
+                                display_name: name,
+                                avatar_url: avatar,
+                            });
+                        }
+                        Update::StoriesUpdated(_) => {
+                            listener.on_event(UpdateEventDto::UnknownEvent {
+                                event_type: "StoriesUpdated".to_owned(),
+                            });
+                        }
+                        Update::IncomingCall(_) => {
+                            listener.on_event(UpdateEventDto::UnknownEvent {
+                                event_type: "IncomingCall".to_owned(),
+                            });
+                        }
+                        Update::CallHistoryUpdated(_) => {
+                            listener.on_event(UpdateEventDto::UnknownEvent {
+                                event_type: "CallHistoryUpdated".to_owned(),
+                            });
+                        }
+                        Update::CallbackAnswer(_) => {
+                            listener.on_event(UpdateEventDto::UnknownEvent {
+                                event_type: "CallbackAnswer".to_owned(),
+                            });
+                        }
+                        Update::DelayedMessageUpdated(_) => {
+                            listener.on_event(UpdateEventDto::UnknownEvent {
+                                event_type: "DelayedMessageUpdated".to_owned(),
+                            });
+                        }
+                        Update::TranscriptionUpdated(_) => {
+                            listener.on_event(UpdateEventDto::UnknownEvent {
+                                event_type: "TranscriptionUpdated".to_owned(),
+                            });
+                        }
+                        _ => {
+                            listener.on_event(UpdateEventDto::UnknownEvent {
+                                event_type: "OtherUpdate".to_owned(),
+                            });
+                        }
                     },
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                         warn!(skipped, "event listener lagged");
+                        listener.on_event(UpdateEventDto::Lagged {
+                            skipped: skipped as u64,
+                        });
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
@@ -993,7 +1372,36 @@ impl MaxAndroidBridge {
     }
 }
 
+fn emit_chats_for_resolved_contacts(
+    client: &MaxClient,
+    listener: &Arc<dyn MaxEventListener>,
+    resolved_ids: &std::collections::HashSet<i64>,
+) {
+    let now_ms = now_millis();
+    let now_inst = Instant::now();
+    let updated_chats = {
+        let cache = client.cache().read().unwrap();
+        cache
+            .chats
+            .values()
+            .filter(|chat| {
+                let partner = chat.dialog_partner_id(cache.my_id);
+                let last_sender = chat.last_message.as_ref().map(|m| m.sender);
+                partner.is_some_and(|id| resolved_ids.contains(&id))
+                    || last_sender.is_some_and(|id| resolved_ids.contains(&id))
+            })
+            .map(|chat| map_chat(&cache, chat, now_ms, now_inst))
+            .collect::<Vec<_>>()
+    };
+    for chat_dto in updated_chats {
+        listener.on_event(UpdateEventDto::ChatUpdated { chat: chat_dto });
+    }
+}
+
 fn convert_attach_for_copy(att: &max_proto::payload::MessageAttach) -> Option<OutgoingAttach> {
+    if att.malformed {
+        return None;
+    }
     match att.attach_type.as_str() {
         "PHOTO" => att.token.clone().map(OutgoingAttach::photo),
         "FILE" => Some(OutgoingAttach::file(att.file_id, att.token.clone())),

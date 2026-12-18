@@ -1,11 +1,14 @@
 use std::time::Instant;
 
 use max_client::{
-    CachedMessage, ClientCache, ClientError, ConnectionState, FtsSearchHit, MessageEditEntry,
-    ResourceProfile, SendStatus,
+    CachedMessage, ClientCache, ClientError, ConnectionState, FtsSearchHit, MessageCursor,
+    MessageEditEntry, ResourceProfile, SendStatus,
 };
 use max_core::{Clock, IntegrityBaseline, SystemClock};
-use max_proto::payload::{Chat, DevicePreset, Folder, FolderFilter, Message, MessageAttach};
+use max_proto::payload::{
+    Chat, DevicePreset, Folder, FolderFilter, Message, MessageAttach, MessageReactionInfo,
+    NotifMsgReactionsChanged, NotifMsgYouReacted, ReactionCounter, UserAgent,
+};
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
@@ -86,10 +89,45 @@ impl From<ResourceProfileDto> for ResourceProfile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UserAgentDto {
+    pub device_type: String,
+    pub push_device_type: Option<String>,
+    pub app_version: String,
+    pub arch: String,
+    pub build_number: i32,
+    pub os_version: String,
+    pub locale: String,
+    pub device_locale: String,
+    pub device_name: String,
+    pub screen: String,
+    pub timezone: String,
+}
+
+impl From<UserAgentDto> for UserAgent {
+    fn from(dto: UserAgentDto) -> Self {
+        Self {
+            device_type: dto.device_type,
+            push_device_type: dto.push_device_type,
+            app_version: dto.app_version,
+            arch: dto.arch,
+            build_number: dto.build_number,
+            os_version: dto.os_version,
+            locale: dto.locale,
+            device_locale: dto.device_locale,
+            device_name: dto.device_name,
+            screen: dto.screen,
+            timezone: dto.timezone,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ClientOptionsDto {
     pub db_path: String,
     pub proxy_url: Option<String>,
     pub device_preset: String,
+    pub user_agent: Option<UserAgentDto>,
+    pub device_id: Option<String>,
     pub preserve_deleted_messages: bool,
     pub resource_profile: ResourceProfileDto,
     pub connect_timeout_secs: Option<u32>,
@@ -143,6 +181,11 @@ pub struct FolderDto {
     pub title: String,
     pub emoji: Option<String>,
     pub unread_count: i32,
+    pub include_ids: Vec<i64>,
+    pub exclude_ids: Vec<i64>,
+    pub filters: Vec<i32>,
+    pub options: Vec<i32>,
+    pub is_hidden_for_all_folder: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -156,7 +199,10 @@ pub struct ReactionCounterDto {
 pub struct AttachmentDto {
     pub attach_type: String,
     pub badge: String,
+    pub preview_label: String,
     pub url: Option<String>,
+    pub preview_url: Option<String>,
+    pub is_gif: bool,
     pub sticker_image_candidates: Vec<String>,
     pub sticker_base_url: Option<String>,
     pub file_id: Option<i64>,
@@ -168,11 +214,33 @@ pub struct AttachmentDto {
     pub width: Option<i32>,
     pub height: Option<i32>,
     pub duration_ms: Option<i64>,
+    pub is_malformed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct MessageCursorDto {
+    pub time_ms: i64,
+    pub seq: i64,
+    pub message_id: i64,
+    pub cid: Option<i64>,
+}
+
+impl From<MessageCursorDto> for MessageCursor {
+    fn from(c: MessageCursorDto) -> Self {
+        Self {
+            time: c.time_ms,
+            seq: c.seq,
+            message_id: c.message_id,
+            cid: c.cid,
+        }
+    }
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct MessageDto {
     pub id: i64,
+    pub cid: Option<i64>,
+    pub seq: i64,
     pub chat_id: i64,
     pub sender_id: i64,
     pub sender_name: String,
@@ -294,6 +362,11 @@ impl IntegrityInfoDto {
 pub enum UpdateEventDto {
     ConnectionChanged { state: ConnectionStateDto },
     LoggedIn { user_id: i64, display_name: String },
+    ProfileUpdated {
+        user_id: i64,
+        display_name: String,
+        avatar_url: Option<String>,
+    },
     NewMessage {
         chat_id: i64,
         message: MessageDto,
@@ -304,23 +377,45 @@ pub enum UpdateEventDto {
         chat_id: i64,
         message_ids: Vec<i64>,
         preserved: bool,
+        deleted_at_ms: i64,
     },
     Typing {
         chat_id: i64,
         user_id: i64,
         label: Option<String>,
     },
-    ChatUpdated { chat_id: i64 },
+    ChatUpdated { chat: ChatDto },
     ReadMark {
         chat_id: i64,
         user_id: i64,
         mark_ms: i64,
         unread_count: i32,
     },
-    ReactionsChanged { chat_id: i64, message_id: i64 },
+    ReactionsChanged {
+        chat_id: i64,
+        message_id: i64,
+        reactions: Vec<ReactionCounterDto>,
+    },
     FoldersUpdated,
     PresenceUpdated { user_id: i64, is_online: bool },
+    OutboxConfirmed {
+        chat_id: i64,
+        cid: i64,
+        message: MessageDto,
+    },
+    OutboxFailed {
+        chat_id: i64,
+        cid: i64,
+        reason: String,
+        permanent: bool,
+    },
     SessionExpired,
+    StorageError {
+        operation: String,
+        message: String,
+    },
+    Lagged { skipped: u64 },
+    UnknownEvent { event_type: String },
     Error { message: String },
 }
 
@@ -339,11 +434,16 @@ pub fn map_attachment(a: &MessageAttach) -> AttachmentDto {
         .as_deref()
         .or(a.url.as_deref())
         .or(a.photo_url.as_deref())
+        .or(a.preview_url.as_deref())
         .map(ToOwned::to_owned);
+    let preview_label = a.preview_label().unwrap_or_default();
     AttachmentDto {
         attach_type: a.attach_type.clone(),
         badge: a.badge(),
+        preview_label,
         url,
+        preview_url: a.preview_url.clone(),
+        is_gif: a.is_gif,
         // Keep the advertised URLs separate so Android can choose a static preview
         // even when another field refers to an animation.
         sticker_image_candidates: if a.attach_type == "STICKER" {
@@ -363,12 +463,13 @@ pub fn map_attachment(a: &MessageAttach) -> AttachmentDto {
         file_id: a.file_id,
         video_id: a.video_id,
         audio_id: a.audio_id,
-        token: a.token.clone(),
+        token: a.token.clone().or_else(|| a.photo_token.clone()),
         name: a.name.clone(),
         size: a.size,
         width: a.width,
         height: a.height,
         duration_ms: a.duration,
+        is_malformed: a.malformed,
     }
 }
 
@@ -378,6 +479,8 @@ pub fn map_message(cache: &ClientCache, chat_id: i64, cm: &CachedMessage) -> Mes
     let sender_name = cache.sender_label(msg.sender);
     let send_status = match &cm.status {
         SendStatus::Pending => "pending".to_owned(),
+        SendStatus::Sending => "sending".to_owned(),
+        SendStatus::Uncertain(_) => "uncertain".to_owned(),
         SendStatus::Sent => "sent".to_owned(),
         SendStatus::Failed(_) => "failed".to_owned(),
     };
@@ -407,27 +510,16 @@ pub fn map_message(cache: &ClientCache, chat_id: i64, cm: &CachedMessage) -> Mes
             (None, None, None, None)
         };
 
-    let reactions = msg
-        .reaction_info
-        .as_ref()
-        .map(|info| {
-            let my_id = info.your_reaction.as_ref().map(|r| r.id.as_str());
-            info.counters
-                .iter()
-                .map(|c| ReactionCounterDto {
-                    emoji: c.reaction.id.clone(),
-                    count: c.count,
-                    is_mine: my_id == Some(c.reaction.id.as_str()),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let reactions = map_reaction_info(msg.reaction_info.as_ref());
 
     let is_e2ee = msg.text.starts_with("MAXE2EE1:") || msg.text.starts_with("MAXE2EE2:");
-    let raw_json = serde_json::to_string_pretty(msg).unwrap_or_default();
+    // Raw pretty JSON is expensive to allocate on every row during scrolling; DevTools loads it lazily.
+    let raw_json = String::new();
 
     MessageDto {
         id: msg.id,
+        cid: msg.cid,
+        seq: msg.id.max(0),
         chat_id,
         sender_id: msg.sender,
         sender_name,
@@ -450,6 +542,69 @@ pub fn map_message(cache: &ClientCache, chat_id: i64, cm: &CachedMessage) -> Mes
         reactions,
         raw_json,
     }
+}
+
+pub fn map_reaction_counters(
+    counters: &[ReactionCounter],
+    my_id: Option<&str>,
+) -> Vec<ReactionCounterDto> {
+    counters
+        .iter()
+        .map(|c| ReactionCounterDto {
+            emoji: c.reaction.id.clone(),
+            count: c.count,
+            is_mine: my_id == Some(c.reaction.id.as_str()),
+        })
+        .collect()
+}
+
+pub fn map_reaction_info(info: Option<&MessageReactionInfo>) -> Vec<ReactionCounterDto> {
+    info.map(|info| {
+        let my_id = info.your_reaction.as_ref().map(|r| r.id.as_str());
+        map_reaction_counters(&info.counters, my_id)
+    })
+    .unwrap_or_default()
+}
+
+pub fn map_reactions_for_message(
+    cache: &ClientCache,
+    chat_id: i64,
+    message_id: i64,
+) -> Vec<ReactionCounterDto> {
+    cache
+        .messages
+        .get(&chat_id)
+        .and_then(|list| list.iter().find(|m| m.msg.id == message_id))
+        .map(|cm| map_reaction_info(cm.msg.reaction_info.as_ref()))
+        .unwrap_or_default()
+}
+
+/// Resolves updated reaction counters for `ReactionsChanged`, falling back to the
+/// notification payload when the message is outside the in-memory cache window.
+pub fn resolve_reactions_changed(
+    cache: &ClientCache,
+    notif: &NotifMsgReactionsChanged,
+) -> Vec<ReactionCounterDto> {
+    if let Some(cm) = cache
+        .messages
+        .get(&notif.chat_id)
+        .and_then(|list| list.iter().find(|m| m.msg.id == notif.message_id))
+    {
+        return map_reaction_info(cm.msg.reaction_info.as_ref());
+    }
+    map_reaction_counters(&notif.counters, None)
+}
+
+/// Resolves updated reaction counters for `YouReacted`, preferring the payload
+/// `reaction_info` so messages outside the in-memory cache window keep `is_mine`.
+pub fn resolve_you_reacted(
+    cache: &ClientCache,
+    notif: &NotifMsgYouReacted,
+) -> Vec<ReactionCounterDto> {
+    if let Some(info) = notif.reaction_info.as_ref() {
+        return map_reaction_info(Some(info));
+    }
+    map_reactions_for_message(cache, notif.chat_id, notif.message_id)
 }
 
 pub fn map_raw_message(cache: &ClientCache, chat_id: i64, msg: &Message) -> MessageDto {
@@ -484,13 +639,7 @@ pub fn is_chat_muted(chat: &Chat) -> bool {
 }
 
 pub fn resolve_chat_avatar(cache: &ClientCache, chat: &Chat) -> Option<String> {
-    if let Some(url) = chat
-        .options
-        .get("baseIconUrl")
-        .or_else(|| chat.options.get("iconUrl"))
-        .and_then(rmpv::Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(url) = chat.icon_url() {
         return Some(url.to_owned());
     }
     if let Some(partner_id) = chat.dialog_partner_id(cache.my_id) {
@@ -499,7 +648,7 @@ pub fn resolve_chat_avatar(cache: &ClientCache, chat: &Chat) -> Option<String> {
                 .base_url
                 .as_deref()
                 .or(contact.base_raw_url.as_deref())
-                .filter(|s| !s.is_empty())
+                .filter(|s| !s.trim().is_empty())
                 .map(ToOwned::to_owned);
         }
     }
@@ -554,6 +703,13 @@ pub fn map_chat(cache: &ClientCache, chat: &Chat, now_ms: i64, now_inst: Instant
 pub fn chat_matches_folder(cache: &ClientCache, chat: &Chat, folder: &Folder) -> bool {
     if folder.exclude.contains(&chat.id) {
         return false;
+    }
+    if folder.id == "all"
+        || folder.id == "0"
+        || folder.id == "all.chat.folder"
+        || folder.title.trim().to_lowercase() == "все"
+    {
+        return true;
     }
     if folder.include.contains(&chat.id) {
         return true;
@@ -619,6 +775,11 @@ pub fn map_folder(cache: &ClientCache, folder: &Folder) -> FolderDto {
         title: folder.title.clone(),
         emoji: folder.emoji.clone(),
         unread_count,
+        include_ids: folder.include.clone(),
+        exclude_ids: folder.exclude.clone(),
+        filters: folder.filters.clone(),
+        options: folder.options.clone(),
+        is_hidden_for_all_folder: folder.is_hidden_for_all_folder,
     }
 }
 
@@ -670,6 +831,20 @@ mod sticker_mapping_tests {
                 .expect("valid SDK attachment fixture");
         assert!(map_attachment(&attachment).sticker_image_candidates.is_empty());
     }
+
+    #[test]
+    fn malformed_attachment_maps_is_malformed_flag_and_safe_badge() {
+        let attachment = MessageAttach {
+            attach_type: "WIDGET_V2".to_owned(),
+            malformed: true,
+            ..Default::default()
+        };
+        let mapped = map_attachment(&attachment);
+        assert!(mapped.is_malformed);
+        assert_eq!(mapped.attach_type, "WIDGET_V2");
+        assert_eq!(mapped.badge, "[Повреждённое вложение: WIDGET_V2]");
+        assert!(mapped.sticker_image_candidates.is_empty());
+    }
 }
 
 #[cfg(test)]
@@ -717,5 +892,112 @@ mod sdk_02_mapping_tests {
             FfiError::from(ClientError::Disconnected),
             FfiError::NotConnected { .. }
         ));
+    }
+
+    #[test]
+    fn user_agent_dto_maps_all_fields() {
+        let dto = super::UserAgentDto {
+            device_type: "ANDROID".to_owned(),
+            push_device_type: Some("GCM".to_owned()),
+            app_version: "26.45.0".to_owned(),
+            arch: "arm64-v8a".to_owned(),
+            build_number: 6960,
+            os_version: "Android 16".to_owned(),
+            locale: "ru".to_owned(),
+            device_locale: "ru".to_owned(),
+            device_name: "HONOR BRP-NX1".to_owned(),
+            screen: "480dpi 480dpi 1264x2780".to_owned(),
+            timezone: "Europe/Moscow".to_owned(),
+        };
+        let ua: super::UserAgent = dto.into();
+        assert_eq!(ua.device_name, "HONOR BRP-NX1");
+        assert_eq!(ua.os_version, "Android 16");
+        assert_eq!(ua.screen, "480dpi 480dpi 1264x2780");
+        assert_eq!(ua.build_number, 6960);
+    }
+
+    #[test]
+    fn reactions_resolve_from_payload_when_message_is_outside_cache_window() {
+        use max_proto::payload::{
+            MessageReactionInfo, NotifMsgReactionsChanged, NotifMsgYouReacted, Reaction,
+            ReactionCounter,
+        };
+
+        let cache = super::ClientCache::new();
+        let notif = NotifMsgReactionsChanged {
+            chat_id: 42,
+            post_id: None,
+            message_id: 120,
+            total_count: 3,
+            counters: vec![ReactionCounter {
+                reaction: Reaction::emoji("🔥"),
+                count: 3,
+            }],
+        };
+        let resolved = super::resolve_reactions_changed(&cache, &notif);
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].emoji, "🔥");
+        assert_eq!(resolved[0].count, 3);
+        assert!(!resolved[0].is_mine);
+
+        let you = NotifMsgYouReacted {
+            chat_id: 42,
+            post_id: None,
+            message_id: 120,
+            reaction_info: Some(MessageReactionInfo {
+                counters: notif.counters.clone(),
+                total_count: 3,
+                your_reaction: Some(Reaction::emoji("🔥")),
+            }),
+        };
+        let resolved_you = super::resolve_you_reacted(&cache, &you);
+        assert_eq!(resolved_you.len(), 1);
+        assert!(resolved_you[0].is_mine);
+    }
+
+    #[test]
+    fn resolve_chat_avatar_reads_base_icon_url_for_groups_and_channels() {
+        use max_proto::payload::Chat;
+        let cache = super::ClientCache::new();
+        let group = Chat {
+            id: 77,
+            chat_type: "CHAT".to_owned(),
+            base_icon_url: Some("https://cdn.example.test/group_77.jpg".to_owned()),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::resolve_chat_avatar(&cache, &group).as_deref(),
+            Some("https://cdn.example.test/group_77.jpg")
+        );
+    }
+
+    #[test]
+    fn photo_and_keyboard_preview_omit_raw_dimensions_and_buttons_tag() {
+        use max_proto::payload::{Message, MessageAttach};
+        let photo = MessageAttach {
+            attach_type: "PHOTO".to_owned(),
+            width: Some(1024),
+            height: Some(1024),
+            preview_url: Some("https://cdn.example.test/p.webp".to_owned()),
+            ..Default::default()
+        };
+        let kb = MessageAttach {
+            attach_type: "INLINE_KEYBOARD".to_owned(),
+            ..Default::default()
+        };
+        let mapped_photo = super::map_attachment(&photo);
+        assert_eq!(mapped_photo.preview_label, "Фото");
+        assert_eq!(
+            mapped_photo.url.as_deref(),
+            Some("https://cdn.example.test/p.webp")
+        );
+        assert_eq!(super::map_attachment(&kb).preview_label, "");
+
+        let msg = Message {
+            text: "Не теряй ритм".to_owned(),
+            attaches: vec![photo, kb],
+            ..Default::default()
+        };
+        assert_eq!(msg.preview(), "Фото · Не теряй ритм");
     }
 }

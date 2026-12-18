@@ -1,3 +1,4 @@
 [bindings.kotlin]
 package_name = "dev.maxgram.app.core.rust.uniffi"
 cdylib_name = "max_android_ffi"
+android_cleaner = true

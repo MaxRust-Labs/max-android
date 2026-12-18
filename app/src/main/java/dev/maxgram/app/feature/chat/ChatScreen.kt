@@ -18,14 +18,15 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -45,8 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.Reply
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -55,17 +55,17 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -74,12 +74,11 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,21 +92,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,9 +123,19 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import dev.maxgram.app.core.rust.stableMessageKey
 import dev.maxgram.app.core.rust.uniffi.MessageDto
+import dev.maxgram.app.feature.chat.ui.TelegramChatHeader
+import dev.maxgram.app.feature.chat.ui.TelegramComposer
+import dev.maxgram.app.feature.chat.ui.TelegramDatePill
+import dev.maxgram.app.feature.chat.ui.TextMessageEnterOverlay
+import dev.maxgram.app.feature.chat.ui.canPlaceTimeInline
+import dev.maxgram.app.feature.chat.ui.telegramBubbleShape
 import dev.maxgram.app.ui.components.MaxAvatar
 import dev.maxgram.app.ui.theme.LocalMaxColors
+import dev.maxgram.app.ui.theme.MaxTypographyTokens
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -133,10 +151,12 @@ fun ChatScreen(
     onBack: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeEnterTransition by viewModel.activeEnterTransition.collectAsStateWithLifecycle()
     val colors = LocalMaxColors.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
+    val uiScope = rememberCoroutineScope()
 
     var selectedMessage by remember { mutableStateOf<MessageDto?>(null) }
     var selectTextMessage by remember { mutableStateOf<MessageDto?>(null) }
@@ -144,9 +164,8 @@ fun ChatScreen(
     var forwardTargetMessage by remember { mutableStateOf<MessageDto?>(null) }
     var forwardWithoutAuthor by remember { mutableStateOf(false) }
     var fullscreenPhotoUrl by remember { mutableStateOf<String?>(null) }
-    var showAttachMenu by remember { mutableStateOf(false) }
-    var showSendMenu by remember { mutableStateOf(false) }
     var showScheduleDialog by remember { mutableStateOf(false) }
+    var targetEnterBounds by remember { mutableStateOf<Rect?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -163,6 +182,9 @@ fun ChatScreen(
     val searchTarget = state.searchTargetId
     val inSearchContext = searchTarget != null
     val displayedItems = if (inSearchContext) state.searchItems else state.items
+    val density = LocalDensity.current
+    val bottomClearThresholdPx = remember(density) { with(density) { 120.dp.roundToPx() } }
+
     val searchIndex = remember(searchTarget, state.searchItems) {
         searchTarget?.let { id -> searchTargetIndex(state.searchItems.map { it.message.id }, id) }
     }
@@ -170,14 +192,55 @@ fun ChatScreen(
         if (searchIndex != null) listState.scrollToItem(searchIndex)
     }
 
-    // Trigger upward pagination when scrolled near the oldest visible item (end of reversed list)
+    // Apply initial scroll anchor once when chat opens (explicit target > first unread > saved > bottom).
+    LaunchedEffect(state.initialAnchor, state.items.size, inSearchContext) {
+        val anchor = state.initialAnchor ?: return@LaunchedEffect
+        if (inSearchContext || state.items.isEmpty()) return@LaunchedEffect
+        val reversedIndex = (state.items.lastIndex - anchor.index).coerceIn(0, state.items.lastIndex)
+        listState.scrollToItem(reversedIndex, anchor.offsetPx)
+        viewModel.consumeInitialAnchor()
+    }
+
+    // Track scroll anchor in memory (flush on pause/exit, clear within 120 dp of bottom).
+    LaunchedEffect(listState, state.items.size, inSearchContext) {
+        if (inSearchContext) return@LaunchedEffect
+        snapshotFlow {
+            val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+            val distancePx = if (first == null || first.index == 0) {
+                first?.offset?.let { kotlin.math.abs(it) } ?: 0
+            } else {
+                Int.MAX_VALUE
+            }
+            Triple(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, distancePx)
+        }.collect { (firstIdx, offsetPx, distancePx) ->
+            viewModel.onScrollPositionChanged(
+                firstVisibleReversedIndex = firstIdx,
+                firstVisibleOffsetPx = offsetPx,
+                distanceFromBottomPx = distancePx,
+                bottomClearThresholdPx = bottomClearThresholdPx,
+            )
+        }
+    }
+
+    // Trigger upward pagination automatically when scrolled near the oldest visible item
     LaunchedEffect(listState, state.items.size, inSearchContext) {
         if (inSearchContext) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
             .collect { lastVisible ->
                 val total = state.items.size
-                if (lastVisible != null && total > 10 && lastVisible >= total - 5) {
+                if (lastVisible != null && total > 0 && lastVisible >= total - 12) {
                     viewModel.loadOlderHistory()
+                }
+            }
+    }
+
+    // Trigger downward pagination automatically when scrolling back toward newer messages
+    LaunchedEffect(listState, state.hasMoreNewer, inSearchContext) {
+        if (inSearchContext || !state.hasMoreNewer) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.firstOrNull()?.index }
+            .collect { firstVisible ->
+                if (firstVisible != null && firstVisible <= 10) {
+                    viewModel.loadNewerHistory()
                 }
             }
     }
@@ -187,96 +250,30 @@ fun ChatScreen(
     Scaffold(
         containerColor = colors.chatBackground,
         topBar = {
-            Surface(
-                color = colors.surfaceBar.copy(alpha = 0.92f),
-                tonalElevation = 2.dp,
-            ) {
-                Column(modifier = Modifier.statusBarsPadding()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(58.dp)
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Назад",
-                                tint = colors.primaryText,
-                            )
-                        }
-                        MaxAvatar(
-                            title = state.chat?.title ?: "Чат",
-                            avatarUrl = state.chat?.avatarUrl,
-                            id = state.chatId,
-                            size = 40.dp,
-                            isOnline = state.chat?.isOnline == true,
-                            isSavedMessages = state.chat?.isSavedMessages == true,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = state.chat?.title ?: if (state.chatId == 0L) "Избранное" else "Чат ${state.chatId}",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.primaryText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val sub = when {
-                                !state.typingLabel.isNullOrBlank() -> state.typingLabel!!
-                                state.chat?.isOnline == true -> "в сети"
-                                else -> state.chat?.subtitle.orEmpty()
-                            }
-                            if (sub.isNotBlank()) {
-                                Text(
-                                    text = sub,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (!state.typingLabel.isNullOrBlank() || state.chat?.isOnline == true) {
-                                        colors.accent
-                                    } else {
-                                        colors.secondaryText
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        IconButton(onClick = viewModel::toggleChatGhost) {
-                            Icon(
-                                imageVector = Icons.Rounded.VisibilityOff,
-                                contentDescription = "Призрак в чате",
-                                tint = if (state.isGhostActive) colors.accent else colors.secondaryText,
-                            )
-                        }
-                    }
-
-                    if (state.isGhostActive) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(colors.accent.copy(alpha = 0.14f))
-                                .padding(horizontal = 14.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "👻 Призрак активен",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.accent,
-                            )
-                            Text(
-                                text = "Отметить прочитанным",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.accent,
-                                modifier = Modifier.clickable(onClick = viewModel::markReadManually),
-                            )
-                        }
-                    }
-
-                    if (inSearchContext) {
+            val sub = when {
+                !state.typingLabel.isNullOrBlank() -> state.typingLabel!!
+                state.chat?.isOnline == true -> "в сети"
+                else -> state.chat?.subtitle.orEmpty()
+            }
+            Column {
+                TelegramChatHeader(
+                    title = state.chat?.title ?: if (state.chatId == 0L) "Избранное" else "Чат ${state.chatId}",
+                    subtitle = sub,
+                    avatarUrl = state.chat?.avatarUrl,
+                    chatId = state.chatId,
+                    isOnline = state.chat?.isOnline == true,
+                    isSavedMessages = state.chat?.isSavedMessages == true,
+                    isTyping = !state.typingLabel.isNullOrBlank(),
+                    isGhostActive = state.isGhostActive,
+                    syncError = if (state.errorBanner == null) state.syncError else null,
+                    onBack = onBack,
+                    onToggleGhost = viewModel::toggleChatGhost,
+                    onMarkReadManually = viewModel::markReadManually,
+                    onRetrySync = viewModel::retrySync,
+                    onDismissSyncError = viewModel::dismissSyncError,
+                )
+                if (inSearchContext) {
+                    Surface(color = colors.surfaceBar) {
                         TextButton(onClick = viewModel::openLatestFromSearch, enabled = !state.loadingSearch) {
                             Text(
                                 when {
@@ -287,32 +284,71 @@ fun ChatScreen(
                             )
                         }
                     }
-                    state.errorBanner?.let { err ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(colors.antiDeleteBorder.copy(alpha = 0.16f))
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                }
+                state.storageError?.let { storageErr ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.antiDeleteBorder.copy(alpha = 0.16f))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = colors.antiDeleteBorder,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Ошибка записи БД (${storageErr.operation}): ${storageErr.message}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.antiDeleteBorder,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = viewModel::retryStorageRecovery) {
+                            Text("Повторить", color = colors.accent, fontSize = 12.sp)
+                        }
+                        IconButton(
+                            onClick = viewModel::dismissStorageError,
+                            modifier = Modifier.size(20.dp),
                         ) {
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.antiDeleteBorder,
-                                modifier = Modifier.weight(1f),
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Скрыть",
+                                tint = colors.antiDeleteBorder,
+                                modifier = Modifier.size(16.dp),
                             )
-                            IconButton(
-                                onClick = viewModel::clearError,
-                                modifier = Modifier.size(20.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "Скрыть",
-                                    tint = colors.antiDeleteBorder,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
+                        }
+                    }
+                }
+                state.errorBanner?.let { err ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.antiDeleteBorder.copy(alpha = 0.16f))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.antiDeleteBorder,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = viewModel::clearError,
+                            modifier = Modifier.size(20.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Скрыть",
+                                tint = colors.antiDeleteBorder,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
                 }
@@ -320,187 +356,30 @@ fun ChatScreen(
         },
         bottomBar = {
             if (!inSearchContext) {
-                Surface(
-                    color = colors.surfaceBar.copy(alpha = 0.94f),
-                    tonalElevation = 3.dp,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .imePadding(),
-                    ) {
-                        val replyOrEdit = state.editingMessage ?: state.replyingTo
-                        if (replyOrEdit != null) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(colors.surfaceCard.copy(alpha = 0.7f))
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = if (state.editingMessage != null) Icons.Rounded.Edit else Icons.AutoMirrored.Rounded.Reply,
-                                    contentDescription = null,
-                                    tint = colors.accent,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (state.editingMessage != null) {
-                                            "Редактирование"
-                                        } else {
-                                            "Ответ ${replyOrEdit.senderName}"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.accent,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = replyOrEdit.text.ifBlank {
-                                            replyOrEdit.attaches.firstOrNull()?.badge ?: "Сообщение"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.secondaryText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                IconButton(onClick = viewModel::cancelReplyOrEdit) {
-                                    Icon(
-                                        Icons.Rounded.Close,
-                                        contentDescription = "Отмена",
-                                        tint = colors.secondaryText,
-                                    )
-                                }
-                            }
-                        }
-    
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.Bottom,
-                        ) {
-                            Box {
-                                IconButton(onClick = { showAttachMenu = true }) {
-                                    Icon(
-                                        Icons.Rounded.AttachFile,
-                                        contentDescription = "Вложение",
-                                        tint = colors.secondaryText,
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showAttachMenu,
-                                    onDismissRequest = { showAttachMenu = false },
-                                ) {
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
-                                        text = {
-                                            Text(
-                                                if (state.settings.stripExif) "Фото (EXIF очищен)" else "Фото",
-                                            )
-                                        },
-                                        onClick = {
-                                            showAttachMenu = false
-                                            photoPicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                            )
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
-                                        text = { Text("Файл") },
-                                        onClick = {
-                                            showAttachMenu = false
-                                            filePicker.launch(arrayOf("*/*"))
-                                        },
-                                    )
-                                }
-                            }
-    
-                            TextField(
-                                value = state.composerText,
-                                onValueChange = viewModel::onComposerTextChanged,
-                                placeholder = { Text("Сообщение (или /silent ...)") },
-                                maxLines = 5,
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent,
-                                    focusedTextColor = colors.primaryText,
-                                    unfocusedTextColor = colors.primaryText,
-                                    focusedPlaceholderColor = colors.secondaryText,
-                                    unfocusedPlaceholderColor = colors.secondaryText,
-                                ),
-                                modifier = Modifier.weight(1f),
-                            )
-    
-                            Box {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (state.composerText.isNotBlank()) colors.accent else Color.Transparent,
-                                        )
-                                        .combinedClickable(
-                                            enabled = state.composerText.isNotBlank() && !state.isSending,
-                                            onClick = { viewModel.send() },
-                                            onLongClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                showSendMenu = true
-                                            },
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (state.isSending) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = colors.onAccent,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                                            contentDescription = "Отправить",
-                                            tint = if (state.composerText.isNotBlank()) {
-                                                colors.onAccent
-                                            } else {
-                                                colors.secondaryText
-                                            },
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-    
-                                DropdownMenu(
-                                    expanded = showSendMenu,
-                                    onDismissRequest = { showSendMenu = false },
-                                ) {
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Rounded.NotificationsOff, contentDescription = null) },
-                                        text = { Text("Отправить без звука") },
-                                        onClick = {
-                                            showSendMenu = false
-                                            viewModel.send(silent = true)
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Rounded.Schedule, contentDescription = null) },
-                                        text = { Text("Отправить позже") },
-                                        onClick = {
-                                            showSendMenu = false
-                                            showScheduleDialog = true
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                TelegramComposer(
+                    text = state.composerText,
+                    replyingTo = state.replyingTo,
+                    editingMessage = state.editingMessage,
+                    isSending = state.isSending,
+                    stripExif = state.settings.stripExif,
+                    onTextChanged = viewModel::onComposerTextChanged,
+                    onCancelReplyOrEdit = viewModel::cancelReplyOrEdit,
+                    onPickPhoto = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    onPickFile = { filePicker.launch(arrayOf("*/*")) },
+                    onSend = { silent, scheduleAtMs, snapshot ->
+                        targetEnterBounds = null
+                        viewModel.send(
+                            silent = silent,
+                            scheduleAtMs = scheduleAtMs,
+                            enterSnapshot = snapshot,
+                        )
+                    },
+                    onOpenScheduleDialog = { showScheduleDialog = true },
+                )
             }
         },
     ) { innerPadding ->
@@ -515,6 +394,7 @@ fun ChatScreen(
                     color = colors.accent,
                 )
             } else if (!inSearchContext || searchIndex != null) {
+                val sharedTextMeasurer = rememberTextMeasurer()
                 LazyColumn(
                     state = listState,
                     reverseLayout = true,
@@ -523,15 +403,31 @@ fun ChatScreen(
                 ) {
                     itemsIndexed(
                         items = reversedItems,
-                        key = { _, item ->
-                            if (item.message.id != 0L) "id_${item.message.id}" else "tmp_${item.message.timeMs}_${item.message.text.hashCode()}"
+                        key = { _, item -> stableMessageKey(item.message) },
+                        contentType = { _, item ->
+                            when {
+                                item.message.attaches.any { it.attachType == "PHOTO" } -> "photo_bubble"
+                                item.message.attaches.any { it.attachType == "CONTROL" } -> "control_bubble"
+                                item.message.isOutgoing -> "out_bubble"
+                                else -> "in_bubble"
+                            }
                         },
                     ) { _, item ->
+                        val isAnimatingTarget = activeEnterTransition != null &&
+                            item.message.cid != null &&
+                            item.message.cid == activeEnterTransition?.cid
                         MessageBubbleRow(
                             item = item,
                             isGroupChat = state.chat?.chatType == "CHAT",
                             interactive = !inSearchContext,
                             selectedSearchHit = searchTarget == item.message.id,
+                            textMeasurer = sharedTextMeasurer,
+                            hiddenForEnterTransition = isAnimatingTarget,
+                            onMeasureEnterTarget = if (isAnimatingTarget) {
+                                { rect -> targetEnterBounds = rect }
+                            } else {
+                                null
+                            },
                             onSwipeReply = { viewModel.startReply(item.message) },
                             onDoubleTap = { viewModel.reactQuick(item.message) },
                             onClick = { selectedMessage = item.message },
@@ -552,7 +448,58 @@ fun ChatScreen(
                         }
                     }
                 }
+                if (!inSearchContext && (listState.firstVisibleItemIndex > 4 || state.hasMoreNewer || state.deferredCount > 0)) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 14.dp),
+                    ) {
+                        SmallFloatingActionButton(
+                            onClick = {
+                                uiScope.launch {
+                                    if (state.hasMoreNewer || state.deferredCount > 0) {
+                                        viewModel.jumpToLatest()
+                                    }
+                                    listState.animateScrollToItem(0)
+                                }
+                            },
+                            containerColor = colors.surfaceBar,
+                            contentColor = colors.accent,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "К последним сообщениям",
+                            )
+                        }
+                        if (state.deferredCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .clip(CircleShape)
+                                    .background(colors.unreadBadge)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = state.deferredCount.toString(),
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
             }
+
+            TextMessageEnterOverlay(
+                transition = activeEnterTransition,
+                targetBoundsInWindow = targetEnterBounds,
+                onFinished = { cid ->
+                    targetEnterBounds = null
+                    viewModel.completeEnterTransition(cid)
+                },
+            )
         }
     }
 
@@ -635,6 +582,12 @@ fun ChatScreen(
                     selectedMessage = null
                     inspectorMessage = msg
                 }
+                if (msg.isOutgoing && msg.cid != null && (msg.sendStatus == "failed" || msg.sendStatus == "error" || msg.sendStatus == "uncertain")) {
+                    ActionSheetRow(Icons.Rounded.Refresh, "Повторить отправку") {
+                        selectedMessage = null
+                        viewModel.retryMessage(msg)
+                    }
+                }
                 if (msg.id != 0L) {
                     ActionSheetRow(Icons.Rounded.Delete, "Удалить у себя", tint = colors.antiDeleteBorder) {
                         selectedMessage = null
@@ -648,6 +601,15 @@ fun ChatScreen(
                     }
                 }
             }
+
+            TextMessageEnterOverlay(
+                transition = activeEnterTransition,
+                targetBoundsInWindow = targetEnterBounds,
+                onFinished = { cid ->
+                    targetEnterBounds = null
+                    viewModel.completeEnterTransition(cid)
+                },
+            )
         }
     }
 
@@ -686,6 +648,12 @@ fun ChatScreen(
     }
 
     inspectorMessage?.let { msg ->
+        var loadedJson by remember(msg.id) { mutableStateOf(msg.rawJson) }
+        LaunchedEffect(msg.id) {
+            if (loadedJson.isBlank()) {
+                loadedJson = viewModel.loadRawJson(msg.id).ifBlank { "{}" }
+            }
+        }
         AlertDialog(
             onDismissRequest = { inspectorMessage = null },
             containerColor = colors.surfaceBar,
@@ -695,7 +663,7 @@ fun ChatScreen(
             text = {
                 SelectionContainer {
                     Text(
-                        text = msg.rawJson,
+                        text = loadedJson.ifBlank { "Загрузка..." },
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = colors.primaryText,
@@ -706,7 +674,7 @@ fun ChatScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        copyToClipboard(context, msg.rawJson)
+                        copyToClipboard(context, loadedJson)
                         inspectorMessage = null
                     },
                 ) {
@@ -925,11 +893,14 @@ fun ChatScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubbleRow(
+internal fun MessageBubbleRow(
     item: ChatMessageItem,
     isGroupChat: Boolean,
     interactive: Boolean,
     selectedSearchHit: Boolean,
+    textMeasurer: TextMeasurer? = null,
+    hiddenForEnterTransition: Boolean = false,
+    onMeasureEnterTarget: ((Rect) -> Unit)? = null,
     onSwipeReply: () -> Unit,
     onDoubleTap: () -> Unit,
     onClick: () -> Unit,
@@ -942,20 +913,20 @@ private fun MessageBubbleRow(
     val hasServerId = hasServerMessageId(msg.id)
     val meta = item.meta
     val colors = LocalMaxColors.current
+    val density = LocalDensity.current
+    val resolvedTextMeasurer = textMeasurer ?: rememberTextMeasurer()
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val offsetX = remember { Animatable(0f) }
 
-    val topStart = if (!msg.isOutgoing && !meta.isFirstInGroup) 4.dp else 18.dp
-    val bottomStart = if (!msg.isOutgoing && !meta.isLastInGroup) 4.dp else 18.dp
-    val topEnd = if (msg.isOutgoing && !meta.isFirstInGroup) 4.dp else 18.dp
-    val bottomEnd = if (msg.isOutgoing && !meta.isLastInGroup) 4.dp else 18.dp
-    val bubbleShape = RoundedCornerShape(
-        topStart = topStart,
-        topEnd = topEnd,
-        bottomStart = bottomStart,
-        bottomEnd = bottomEnd,
-    )
+    val bubbleShape = remember(msg.isOutgoing, meta.isFirstInGroup, meta.isLastInGroup, density) {
+        telegramBubbleShape(
+            isOutgoing = msg.isOutgoing,
+            isFirstInGroup = meta.isFirstInGroup,
+            isLastInGroup = meta.isLastInGroup,
+            density = density,
+        )
+    }
 
     val bubbleBg = when {
         selectedSearchHit -> colors.accent.copy(alpha = 0.30f)
@@ -1036,7 +1007,19 @@ private fun MessageBubbleRow(
 
             Column(
                 modifier = Modifier
-                    .widthIn(min = 76.dp, max = 310.dp)
+                    .widthIn(min = 76.dp, max = 316.dp)
+                    .then(
+                        if (onMeasureEnterTarget != null) {
+                            Modifier.onGloballyPositioned { coords ->
+                                if (coords.isAttached) {
+                                    onMeasureEnterTarget(coords.boundsInWindow())
+                                }
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .graphicsLayer { alpha = if (hiddenForEnterTransition) 0f else 1f }
                     .clip(bubbleShape)
                     .background(bubbleBg)
                     .then(antiDeleteModifier)
@@ -1054,13 +1037,18 @@ private fun MessageBubbleRow(
                             onClick()
                         },
                     )
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(
+                        start = if (!msg.isOutgoing) 15.4.dp else 10.dp,
+                        end = if (msg.isOutgoing) 15.4.dp else 10.dp,
+                        top = 7.dp,
+                        bottom = 7.dp,
+                    ),
             ) {
                 if (!msg.isOutgoing && isGroupChat && meta.isFirstInGroup) {
                     Text(
                         text = msg.senderName,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = MaxTypographyTokens.messageAuthorName,
+                        fontWeight = FontWeight.Bold,
                         color = colors.accent,
                     )
                     Spacer(Modifier.height(2.dp))
@@ -1103,27 +1091,124 @@ private fun MessageBubbleRow(
                 }
 
                 for (att in msg.attaches) {
+                    if (att.isMalformed) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.chatBackground.copy(alpha = 0.28f))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = colors.secondaryText,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = att.badge,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryText,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        continue
+                    }
                     when (att.attachType) {
                         "PHOTO" -> {
-                            val url = att.url
-                            if (!url.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = url,
-                                    contentDescription = att.badge,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(190.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { onPhotoClick(url) },
-                                )
+                            val url = att.url?.takeIf { it.isNotBlank() }
+                                ?: att.previewUrl?.takeIf { it.isNotBlank() }
+                            val w = att.width?.takeIf { it > 0 }
+                            val h = att.height?.takeIf { it > 0 }
+                            val ratio = if (w != null && h != null) {
+                                (w.toFloat() / h.toFloat()).coerceIn(0.6f, 2.2f)
+                            } else {
+                                4f / 3f
+                            }
+                            if (url != null) {
+                                var loadFailed by remember(url) { mutableStateOf(false) }
+                                var retryTick by remember(url) { mutableStateOf(0) }
+                                val context = LocalContext.current
+                                val photoReq = remember(url, retryTick, context) {
+                                    ImageRequest.Builder(context)
+                                        .data(url)
+                                        .memoryCacheKey(url)
+                                        .diskCacheKey(url)
+                                        .crossfade(true)
+                                        .build()
+                                }
+                                if (loadFailed) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(colors.chatBackground.copy(alpha = 0.35f))
+                                            .clickable {
+                                                loadFailed = false
+                                                retryTick++
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.BrokenImage,
+                                            contentDescription = null,
+                                            tint = colors.secondaryText,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = "Не удалось загрузить фото · повторить",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.accent,
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(ratio)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(colors.chatBackground.copy(alpha = 0.35f))
+                                            .clickable { onPhotoClick(url) },
+                                    ) {
+                                        AsyncImage(
+                                            model = photoReq,
+                                            contentDescription = "Фото",
+                                            contentScale = ContentScale.Crop,
+                                            onError = { loadFailed = true },
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
                                 Spacer(Modifier.height(4.dp))
                             } else {
-                                Text(
-                                    text = att.badge,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.accent,
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.chatBackground.copy(alpha = 0.32f))
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Image,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = if (att.isGif) "GIF" else "Фото",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.secondaryText,
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
                             }
                         }
 
@@ -1181,61 +1266,129 @@ private fun MessageBubbleRow(
                 }
 
                 val displayBody = msg.decryptedText ?: msg.text
-                if (displayBody.isNotBlank()) {
-                    Text(
-                        text = displayBody,
-                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp),
-                        color = colors.primaryText,
-                    )
+                val timeLabel = formatClockTime(msg.timeMs)
+                val bodyStyle = TextStyle(
+                    fontSize = MaxTypographyTokens.messageBody,
+                    lineHeight = 20.sp,
+                    color = colors.primaryText,
+                )
+                val timeStyle = TextStyle(
+                    fontSize = MaxTypographyTokens.messageTime,
+                    color = if (msg.isOutgoing) colors.outgoingMetaText else colors.secondaryText,
+                )
+
+                val metaRowContent: @Composable () -> Unit = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (msg.isE2ee) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "E2EE",
+                                tint = colors.e2eeAccent,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                        msg.deletedRemotelyAt?.let { deletedAt ->
+                            Text(
+                                text = "🗑️ удалено · ${formatClockTime(deletedAt)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.antiDeleteBorder,
+                            )
+                        }
+                        if (msg.editCount > 0 || msg.isEdited) {
+                            val editLabel = if (msg.editCount > 0) "изм. (${msg.editCount})" else "изм."
+                            Text(
+                                text = editLabel,
+                                fontSize = MaxTypographyTokens.messageTime,
+                                color = if (msg.isOutgoing) colors.outgoingMetaText else colors.secondaryText,
+                                modifier = Modifier.clickable(onClick = onEditHistoryClick),
+                            )
+                        }
+                        Text(
+                            text = timeLabel,
+                            style = timeStyle,
+                        )
+                        if (msg.isOutgoing) {
+                            val isFailed = msg.sendStatus == "failed" || msg.sendStatus == "error"
+                            val isPending = msg.sendStatus == "pending" || msg.sendStatus == "sending" || msg.sendStatus == "uncertain"
+                            val tickIcon = when {
+                                isFailed -> Icons.Rounded.ErrorOutline
+                                isPending -> Icons.Rounded.Schedule
+                                msg.isRead -> Icons.Rounded.DoneAll
+                                else -> Icons.Rounded.Done
+                            }
+                            Icon(
+                                imageVector = tickIcon,
+                                contentDescription = null,
+                                tint = when {
+                                    isFailed -> colors.antiDeleteBorder
+                                    msg.isRead -> colors.accent
+                                    else -> colors.outgoingMetaText
+                                },
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
                 }
 
-                Spacer(Modifier.height(2.dp))
-                Row(
-                    modifier = Modifier.align(Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (msg.isE2ee) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = "E2EE",
-                            tint = colors.e2eeAccent,
-                            modifier = Modifier.size(12.dp),
+                if (displayBody.isNotBlank()) {
+                    val hasExtraMeta = msg.isE2ee || msg.deletedRemotelyAt != null || msg.editCount > 0 || msg.isEdited
+                    BoxWithConstraints {
+                        val maxTextW = constraints.maxWidth
+                        val bodyLayout = resolvedTextMeasurer.measure(
+                            text = displayBody,
+                            style = bodyStyle,
+                            constraints = Constraints(maxWidth = maxTextW),
                         )
-                    }
-                    msg.deletedRemotelyAt?.let { deletedAt ->
-                        Text(
-                            text = "🗑️ удалено · ${formatClockTime(deletedAt)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.antiDeleteBorder,
-                        )
-                    }
-                    if (msg.editCount > 0 || msg.isEdited) {
-                        val editLabel = if (msg.editCount > 0) "изм. (${msg.editCount})" else "изм."
-                        Text(
-                            text = editLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (msg.isOutgoing) colors.outgoingMetaText else colors.secondaryText,
-                            modifier = Modifier.clickable(onClick = onEditHistoryClick),
-                        )
-                    }
-                    Text(
-                        text = formatClockTime(msg.timeMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (msg.isOutgoing) colors.outgoingMetaText else colors.secondaryText,
-                    )
-                    if (msg.isOutgoing) {
-                        val tickIcon = when {
-                            msg.sendStatus == "pending" -> Icons.Rounded.Schedule
-                            msg.isRead -> Icons.Rounded.DoneAll
-                            else -> Icons.Rounded.Done
+                        val timeLayout = resolvedTextMeasurer.measure(text = timeLabel, style = timeStyle)
+                        val lastLineIdx = (bodyLayout.lineCount - 1).coerceAtLeast(0)
+                        val lastLineW = if (bodyLayout.lineCount > 0) {
+                            bodyLayout.getLineRight(lastLineIdx) - bodyLayout.getLineLeft(lastLineIdx)
+                        } else {
+                            0f
                         }
-                        Icon(
-                            imageVector = tickIcon,
-                            contentDescription = null,
-                            tint = if (msg.isRead) colors.accent else colors.outgoingMetaText,
-                            modifier = Modifier.size(14.dp),
+                        val inline = !hasExtraMeta && canPlaceTimeInline(
+                            lastLineWidthPx = lastLineW,
+                            maxContentWidthPx = maxTextW.toFloat(),
+                            timeWidthPx = timeLayout.size.width.toFloat(),
+                            isOutgoing = msg.isOutgoing,
+                            density = density,
                         )
+                        if (inline) {
+                            Box(
+                                modifier = Modifier.widthIn(
+                                    min = with(density) {
+                                        (lastLineW + timeLayout.size.width + (if (msg.isOutgoing) 26.5.dp else 8.dp).toPx())
+                                            .coerceAtMost(maxTextW.toFloat())
+                                            .toDp()
+                                    },
+                                ),
+                            ) {
+                                Text(
+                                    text = displayBody,
+                                    style = bodyStyle,
+                                    modifier = Modifier.padding(bottom = 1.dp),
+                                )
+                                Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+                                    metaRowContent()
+                                }
+                            }
+                        } else {
+                            Column {
+                                Text(text = displayBody, style = bodyStyle)
+                                Spacer(Modifier.height(2.dp))
+                                Box(modifier = Modifier.align(Alignment.End)) {
+                                    metaRowContent()
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.height(2.dp))
+                    Box(modifier = Modifier.align(Alignment.End)) {
+                        metaRowContent()
                     }
                 }
             }
@@ -1271,27 +1424,8 @@ private fun MessageBubbleRow(
 private fun MessageDto.forwardFromnameHeader(): String? = forwardFromName
 
 @Composable
-private fun DateSeparatorChip(timeMs: Long) {
-    val colors = LocalMaxColors.current
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.surfaceBar.copy(alpha = 0.85f))
-                .padding(horizontal = 10.dp, vertical = 3.dp),
-        ) {
-            Text(
-                text = formatDayHeader(timeMs),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.secondaryText,
-            )
-        }
-    }
+internal fun DateSeparatorChip(timeMs: Long) {
+    TelegramDatePill(timeMs = timeMs)
 }
 
 @Composable
@@ -1322,14 +1456,8 @@ private fun copyToClipboard(context: Context, text: String) {
 }
 
 private val CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-private val DAY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy")
 
 private fun formatClockTime(timeMs: Long): String {
     if (timeMs <= 0L) return ""
     return CLOCK_FMT.format(Instant.ofEpochMilli(timeMs).atZone(ZoneId.systemDefault()))
-}
-
-private fun formatDayHeader(timeMs: Long): String {
-    if (timeMs <= 0L) return ""
-    return DAY_FMT.format(Instant.ofEpochMilli(timeMs).atZone(ZoneId.systemDefault()))
 }

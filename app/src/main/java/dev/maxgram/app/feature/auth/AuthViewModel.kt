@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.maxgram.app.core.prefs.AppPreferences
+import dev.maxgram.app.core.prefs.DeviceIdMode
 import dev.maxgram.app.core.rust.MaxRepository
 import dev.maxgram.app.core.rust.readableMessage
 import dev.maxgram.app.core.rust.uniffi.AuthStateDto
@@ -33,6 +34,8 @@ data class AuthUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val proxyUrl: String = "",
+    val deviceIdMode: DeviceIdMode = DeviceIdMode.RANDOM_HEX,
+    val customDeviceId: String = "",
 )
 
 class AuthViewModel(
@@ -45,7 +48,14 @@ class AuthViewModel(
 
     init {
         viewModelScope.launch {
-            _uiState.update { it.copy(proxyUrl = repository.settings.value.proxyUrl) }
+            val s = repository.settings.value
+            _uiState.update {
+                it.copy(
+                    proxyUrl = s.proxyUrl,
+                    deviceIdMode = s.deviceIdMode,
+                    customDeviceId = s.customDeviceId,
+                )
+            }
             try {
                 if (repository.hasSavedSession()) {
                     _uiState.update { it.copy(isLoading = true, error = null) }
@@ -69,6 +79,14 @@ class AuthViewModel(
         viewModelScope.launch {
             preferences.setProxyUrl(url)
             _uiState.update { it.copy(proxyUrl = url.trim()) }
+        }
+    }
+
+    fun saveDeviceIdConfig(mode: DeviceIdMode, customId: String) {
+        val clean = customId.trim()
+        viewModelScope.launch {
+            preferences.setDeviceIdConfig(mode, clean)
+            _uiState.update { it.copy(deviceIdMode = mode, customDeviceId = clean) }
         }
     }
 

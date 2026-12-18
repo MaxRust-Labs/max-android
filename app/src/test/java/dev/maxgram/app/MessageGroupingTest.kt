@@ -49,4 +49,24 @@ class MessageGroupingTest {
         assertTrue(meta[4].isFirstInGroup)
         assertTrue(meta[4].isLastInGroup)
     }
+
+    @Test
+    fun incrementalGroupingUpdatesOnlyChangedMessageAndNeighbors() {
+        val initial = listOf(
+            GroupingInput(1L, 10L, 10_000L),
+            GroupingInput(2L, 10L, 20_000L),
+            GroupingInput(3L, 10L, 30_000L),
+            GroupingInput(4L, 20L, 40_000L),
+        )
+        val initialMeta = MessageGrouping.compute(initial, ZoneOffset.UTC)
+        val updated = listOf(
+            GroupingInput(1L, 10L, 10_000L),
+            GroupingInput(2L, 10L, 300_000L),
+            GroupingInput(3L, 10L, 320_000L),
+            GroupingInput(4L, 20L, 400_000L),
+        )
+        val incremental = MessageGrouping.updateIncremental(initial, initialMeta, updated, ZoneOffset.UTC)
+        val full = MessageGrouping.compute(updated, ZoneOffset.UTC)
+        assertEquals(full, incremental)
+    }
 }

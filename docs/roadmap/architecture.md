@@ -4,6 +4,8 @@
 
 Snapshot 60078e4. These source-level risks still need device measurements. Trace each event from the SDK through the [bridge](../../rust/max-android-ffi/src/bridge.rs), [DTOs](../../rust/max-android-ffi/src/dto.rs) and MaxRepository to the UI. Count received, skipped, recovered and unknown events, track last sync and network, decoding, SQLite and UI errors. Exclude message content, phone numbers, tokens and sessions from logs.
 
+**0.3.0 release update (`versionCode = 9` · MaxRust `v0.3.0` `ae7f7d1`).** The original audit below records why these tasks existed. `SDK-01..05` and `SDK-08` are implemented and verified in `0.3.0` (see [CHANGELOG.md](../../CHANGELOG.md)): composite keyset pagination `(time, seq, message_id)`, `reconcile_after_lag`, outbox `(chat_id, cid)` reconciliation with `OutboxStatus::Uncertain`, observable `StorageError` propagation, resilient `MessageAttach` decoding, targeted `ChatRepository`, incremental `MessageGrouping`, transactional `upsert_message` with anti-delete tombstones, and a deterministic 10,000-event stress test.
+
 ## Risks and checks
 
 | ID | Priority | Finding and action | Cycle |
@@ -39,7 +41,7 @@ Reproduce and test in the owning project first. Expose existing methods through 
 | SDK-01 P0 | Time, seq and ID cursor or equivalent preserving ties | 0.2.3 |
 | SDK-02 P0 | Recover reference state after queue overflow | 0.3.0 |
 | SDK-03 P0 | Surface SQLite write errors currently ignored in runtime | 0.3.0 |
-| SDK-04 P0 | MessageEdited is declared but explicit runtime emission was not found. Test edited NewMessage and a single row update | 0.3.0 |
+| SDK-04 P0 | v0.2.1 runtime emits MessageEdited. Verify a response plus an event produce one edit and one row update via FFI | 0.3.0 |
 | SDK-05 P1 | Surface outbox retry acknowledgement or terminal failure | 0.3.0 |
 | SDK-06 P1 | Stream large files without full copies | 0.6.0 |
 | SDK-07 P1 | Progress and resource cleanup on cancellation | 0.6.0 |

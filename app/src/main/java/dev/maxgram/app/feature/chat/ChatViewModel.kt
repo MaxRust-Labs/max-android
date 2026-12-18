@@ -9,12 +9,16 @@ import androidx.lifecycle.viewModelScope
 import dev.maxgram.app.core.prefs.AppPreferences
 import dev.maxgram.app.core.prefs.AppSettings
 import dev.maxgram.app.core.rust.MaxRepository
+import dev.maxgram.app.core.rust.StorageErrorInfo
 import dev.maxgram.app.core.rust.readableMessage
+import dev.maxgram.app.core.rust.stableMessageKey
 import dev.maxgram.app.core.rust.uniffi.ChatDto
 import dev.maxgram.app.core.rust.uniffi.EditHistoryEntryDto
 import dev.maxgram.app.core.rust.uniffi.MessageDto
 import dev.maxgram.app.core.service.MaxNotificationHelper
 import dev.maxgram.app.core.stealth.GhostModePolicy
+import dev.maxgram.app.feature.chat.ui.ActiveTextEnterTransition
+import dev.maxgram.app.feature.chat.ui.ComposerInputSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +43,9 @@ data class ChatUiState(
     val isGhostActive: Boolean = false,
     val items: List<ChatMessageItem> = emptyList(),
     val isLoadingHistory: Boolean = false,
+    val hasMoreNewer: Boolean = false,
+    val deferredCount: Int = 0,
+    val initialAnchor: ResolvedScrollAnchor? = null,
     val isSending: Boolean = false,
     val composerText: String = "",
     val replyingTo: MessageDto? = null,
@@ -46,6 +53,8 @@ data class ChatUiState(
     val editHistoryEntries: List<EditHistoryEntryDto> = emptyList(),
     val editHistoryTarget: MessageDto? = null,
     val errorBanner: String? = null,
+    val syncError: String? = null,
+    val storageError: StorageErrorInfo? = null,
     val searchTargetId: Long? = null,
     val searchItems: List<ChatMessageItem> = emptyList(),
     val loadingSearch: Boolean = false,
@@ -69,9 +78,21 @@ class ChatViewModel(
     private val _editHistoryTarget = MutableStateFlow<MessageDto?>(null)
     private val _editHistoryEntries = MutableStateFlow<List<EditHistoryEntryDto>>(emptyList())
     private val _errorBanner = MutableStateFlow<String?>(null)
+    private val _initialAnchor = MutableStateFlow<ResolvedScrollAnchor?>(null)
+    private var initialAnchorResolved = false
+    private val _activeEnterTransition = MutableStateFlow<ActiveTextEnterTransition?>(null)
+    val activeEnterTransition: StateFlow<ActiveTextEnterTransition?> = _activeEnterTransition.asStateFlow()
 
     private var lastTypingSentMs = 0L
     private var reachedRemoteEnd = false
+    private var previousGroupingInputs: List<GroupingInput> = emptyList()
+    private var previousGroupingMetas: List<MessageGroupMeta> = emptyList()
+    @Volatile private var highestVisibleChronoIndex = -1
+
+    private val readMarkerGate = ReadMarkerGate(
+        scope = viewModelScope,
+        onFlush = { flushVisibleReadMark() },
+    )
 
     private val _uiState = MutableStateFlow(
         ChatUiState(
@@ -85,6 +106,19 @@ class ChatViewModel(
     init {
         repository.setActiveChatId(chatId)
         MaxNotificationHelper.cancelChatNotification(appContext, chatId)
+        if (searchMessageId == 0L) {
+            val savedDraft = repository.draftStore.load(repository.myUserId.value, chatId)
+            if (savedDraft != null && _composerText.value.isEmpty()) {
+                _composerText.value = savedDraft.text
+                if (savedDraft.replyToMessageId != null) {
+                    val replyMsg = repository.messageRepository.snapshot(chatId)
+                        .firstOrNull { it.id == savedDraft.replyToMessageId }
+                    if (replyMsg != null) {
+                        _replyingTo.value = replyMsg
+                    }
+                }
+            }
+        }
 
         viewModelScope.launch {
             combine(
@@ -92,12 +126,18 @@ class ChatViewModel(
                 repository.messagesByChat,
                 repository.typingByChat,
                 repository.settings,
-            ) { chats, msgMap, typingMap, settings ->
+                repository.hasMoreNewerByChat,
+            ) { chats, msgMap, typingMap, settings, moreNewerMap ->
                 val chat = chats.firstOrNull { it.id == chatId }
                 val rawMsgs = msgMap[chatId].orEmpty()
-                val metas = MessageGrouping.compute(
-                    rawMsgs.map { GroupingInput(it.id, it.senderId, it.timeMs) },
+                val inputs = rawMsgs.map { GroupingInput(it.id, it.senderId, it.timeMs) }
+                val metas = MessageGrouping.updateIncremental(
+                    previousInput = previousGroupingInputs,
+                    previousMeta = previousGroupingMetas,
+                    updatedInput = inputs,
                 )
+                previousGroupingInputs = inputs
+                previousGroupingMetas = metas
                 val grouped = rawMsgs.zip(metas) { m, meta -> ChatMessageItem(m, meta) }
                 DataSlice(
                     chat = chat,
@@ -106,8 +146,16 @@ class ChatViewModel(
                     settings = settings,
                     ghostActive = GhostModePolicy.isGhostActiveForChat(settings.ghost, chatId),
                     items = grouped,
+                    hasMoreNewer = moreNewerMap[chatId] == true,
                 )
-            }.collect { d ->
+            }.combine(repository.deferredCountByChat) { d, deferredMap ->
+                d to (deferredMap[chatId] ?: 0)
+            }.combine(_initialAnchor) { (d, deferredCount), anchor ->
+                Triple(d, deferredCount, anchor)
+            }.collect { (d, deferredCount, anchor) ->
+                if (d.items.any { it.message.isE2ee }) {
+                    repository.draftStore.clear(repository.myUserId.value, chatId)
+                }
                 _uiState.update {
                     it.copy(
                         chat = d.chat,
@@ -116,6 +164,9 @@ class ChatViewModel(
                         settings = d.settings,
                         isGhostActive = d.ghostActive,
                         items = d.items,
+                        hasMoreNewer = d.hasMoreNewer,
+                        deferredCount = deferredCount,
+                        initialAnchor = anchor,
                     )
                 }
             }
@@ -148,14 +199,18 @@ class ChatViewModel(
                 _editHistoryTarget,
                 _editHistoryEntries,
                 _errorBanner,
-            ) { target, entries, err ->
-                Triple(target, entries, err)
-            }.collect { (target, entries, err) ->
+                repository.syncError,
+                repository.storageError,
+            ) { target, entries, err, syncErr, storageErr ->
+                ErrorSlice(target, entries, err, syncErr, storageErr)
+            }.collect { e ->
                 _uiState.update {
                     it.copy(
-                        editHistoryTarget = target,
-                        editHistoryEntries = entries,
-                        errorBanner = err,
+                        editHistoryTarget = e.target,
+                        editHistoryEntries = e.entries,
+                        errorBanner = e.err,
+                        syncError = e.syncErr,
+                        storageError = e.storageErr,
                     )
                 }
             }
@@ -190,25 +245,120 @@ class ChatViewModel(
     }
 
     override fun onCleared() {
+        readMarkerGate.dispose()
+        repository.messageRepository.setReadingOlder(chatId, false)
+        repository.scrollMemory.persistIfDirty(repository.myUserId.value, chatId)
+        repository.draftStore.flush()
         if (repository.activeChatId.value == chatId) {
             repository.setActiveChatId(null)
         }
         super.onCleared()
     }
 
+    fun onScrollPositionChanged(
+        firstVisibleReversedIndex: Int,
+        firstVisibleOffsetPx: Int,
+        distanceFromBottomPx: Int,
+        bottomClearThresholdPx: Int,
+    ) {
+        val items = _uiState.value.items
+        repository.messageRepository.setReadingOlder(chatId, firstVisibleReversedIndex > 2)
+        if (items.isEmpty()) return
+        val chronoIdx = (items.lastIndex - firstVisibleReversedIndex).coerceIn(0, items.lastIndex)
+        if (chronoIdx > highestVisibleChronoIndex) {
+            highestVisibleChronoIndex = chronoIdx
+            readMarkerGate.schedule()
+        }
+        val anchorMsg = items[chronoIdx].message
+        repository.scrollMemory.remember(
+            accountId = repository.myUserId.value,
+            chatId = chatId,
+            point = ChatScrollPoint(
+                messageKey = stableMessageKey(anchorMsg),
+                messageId = anchorMsg.id,
+                timeMs = anchorMsg.timeMs,
+                offsetPx = firstVisibleOffsetPx,
+            ),
+            distanceFromBottomPx = distanceFromBottomPx,
+            bottomClearThresholdPx = bottomClearThresholdPx,
+        )
+    }
+
+    fun consumeInitialAnchor() {
+        _initialAnchor.value = null
+        readMarkerGate.release()
+    }
+
+    private suspend fun flushVisibleReadMark() {
+        val items = _uiState.value.items
+        if (items.isEmpty()) return
+        val idx = highestVisibleChronoIndex.coerceIn(0, items.lastIndex)
+        val visible = items[idx].message
+        if (visible.id == 0L) return
+        val remaining = (items.lastIndex - idx).coerceAtLeast(0)
+        repository.markReadIfAllowed(
+            chatId = chatId,
+            markMs = visible.timeMs,
+            messageId = visible.id,
+            forceManual = false,
+            remainingUnreadEstimate = remaining,
+        )
+    }
+
     private fun loadInitial() {
         viewModelScope.launch {
             _isLoadingHistory.value = true
+            readMarkerGate.hold()
             try {
-                val recent = loadRecentChatHistory(
-                    readLocal = { repository.loadLocalMessages(chatId, limit = 60) },
-                    fetchBefore = { anchorMs ->
-                        repository.fetchRemoteHistory(chatId, fromMs = anchorMs, backward = 50)
-                    },
-                )
-                val latest = recent.lastOrNull()
-                if (latest != null && latest.id != 0L) {
-                    repository.markReadIfAllowed(chatId, latest.timeMs, latest.id)
+                reachedRemoteEnd = false
+                val recent = repository.openChat(chatId)
+                val allLoaded = repository.messageRepository.snapshot(chatId).ifEmpty { recent }
+                if (!initialAnchorResolved && allLoaded.isNotEmpty()) {
+                    initialAnchorResolved = true
+                    val accountId = repository.myUserId.value
+                    val saved = repository.scrollMemory.get(accountId, chatId)
+                    val firstUnread = _uiState.value.chat?.unreadCount?.takeIf { it > 0 }?.let { unread ->
+                        val idx = (allLoaded.size - unread).coerceIn(0, allLoaded.lastIndex)
+                        allLoaded[idx].id
+                    }
+                    val candidates = allLoaded.map {
+                        ChatScrollCandidate(
+                            stableKey = stableMessageKey(it),
+                            messageId = it.id,
+                            timeMs = it.timeMs,
+                        )
+                    }
+                    val anchor = repository.scrollAnchorPolicy.resolve(
+                        chronological = candidates,
+                        explicitTargetId = searchMessageId.takeIf { it != 0L },
+                        firstUnreadId = firstUnread,
+                        savedPoint = saved,
+                    )
+                    highestVisibleChronoIndex = anchor.index
+                    _initialAnchor.value = anchor
+                } else {
+                    readMarkerGate.release()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                readMarkerGate.release()
+                _errorBanner.value = e.readableMessage()
+            } finally {
+                _isLoadingHistory.value = false
+            }
+        }
+    }
+
+    fun loadOlderHistory() {
+        if (_isLoadingHistory.value) return
+        if (_uiState.value.items.isEmpty()) return
+        viewModelScope.launch {
+            _isLoadingHistory.value = true
+            try {
+                val hasRemoteMore = repository.loadOlderHistory(chatId, !reachedRemoteEnd)
+                if (!hasRemoteMore) {
+                    reachedRemoteEnd = true
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -220,27 +370,14 @@ class ChatViewModel(
         }
     }
 
-    fun loadOlderHistory() {
-        if (_isLoadingHistory.value) return
-        val oldest = _uiState.value.items.firstOrNull()?.message ?: return
+    fun loadNewerHistory() {
+        if (_isLoadingHistory.value || !_uiState.value.hasMoreNewer) return
         viewModelScope.launch {
             _isLoadingHistory.value = true
             try {
-                val olderLocal = repository.loadLocalMessages(
-                    chatId = chatId,
-                    beforeTimeMs = oldest.timeMs,
-                    limit = 50,
-                )
-                if (olderLocal.isEmpty() && !reachedRemoteEnd) {
-                    val fetched = repository.fetchRemoteHistory(
-                        chatId = chatId,
-                        fromMs = oldest.timeMs,
-                        backward = 40,
-                    )
-                    if (fetched.isEmpty()) {
-                        reachedRemoteEnd = true
-                    }
-                }
+                repository.loadNewerHistory(chatId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _errorBanner.value = e.readableMessage()
             } finally {
@@ -249,9 +386,55 @@ class ChatViewModel(
         }
     }
 
+    fun jumpToLatest() {
+        viewModelScope.launch {
+            runCatching { repository.jumpToLatest(chatId) }
+                .onFailure { _errorBanner.value = it.readableMessage() }
+        }
+    }
+
+    fun retrySync() {
+        viewModelScope.launch {
+            repository.reconnectNow()
+        }
+    }
+
+    fun dismissSyncError() {
+        repository.dismissSyncError()
+    }
+
+    fun dismissStorageError() {
+        repository.dismissStorageError()
+    }
+
+    fun retryStorageRecovery() {
+        viewModelScope.launch {
+            repository.dismissStorageError()
+            runCatching { repository.messageRepository.reconcileActiveChat(chatId) }
+                .onFailure { _errorBanner.value = it.readableMessage() }
+        }
+    }
+
+    fun completeEnterTransition(cid: Long) {
+        _activeEnterTransition.update { if (it?.cid == cid) null else it }
+    }
+
+    private fun isCurrentChatE2ee(): Boolean =
+        _uiState.value.items.any { it.message.isE2ee } || _composerText.value.startsWith("MAXE2EE")
+
     fun onComposerTextChanged(text: String) {
         composerSend.noteDraftChange()
         _composerText.value = text
+        if (_editingMessage.value == null) {
+            repository.draftStore.scheduleSave(
+                scope = viewModelScope,
+                accountId = repository.myUserId.value,
+                chatId = chatId,
+                text = text,
+                replyToMessageId = _replyingTo.value?.id,
+                isE2ee = isCurrentChatE2ee(),
+            )
+        }
         val now = System.currentTimeMillis()
         if (text.isNotBlank() && _editingMessage.value == null && now - lastTypingSentMs > 4000L) {
             lastTypingSentMs = now
@@ -266,6 +449,14 @@ class ChatViewModel(
         composerSend.noteDraftChange()
         _editingMessage.value = null
         _replyingTo.value = message
+        repository.draftStore.scheduleSave(
+            scope = viewModelScope,
+            accountId = repository.myUserId.value,
+            chatId = chatId,
+            text = _composerText.value,
+            replyToMessageId = message.id,
+            isE2ee = isCurrentChatE2ee(),
+        )
     }
 
     fun startEdit(message: MessageDto) {
@@ -277,19 +468,39 @@ class ChatViewModel(
 
     fun cancelReplyOrEdit() {
         composerSend.noteDraftChange()
-        if (_editingMessage.value != null) {
-            _composerText.value = ""
+        val wasEditing = _editingMessage.value != null
+        if (wasEditing) {
+            val saved = repository.draftStore.load(
+                accountId = repository.myUserId.value,
+                chatId = chatId,
+                isE2ee = isCurrentChatE2ee(),
+            )
+            _composerText.value = saved?.text.orEmpty()
+        } else {
+            repository.draftStore.scheduleSave(
+                scope = viewModelScope,
+                accountId = repository.myUserId.value,
+                chatId = chatId,
+                text = _composerText.value,
+                replyToMessageId = null,
+                isE2ee = isCurrentChatE2ee(),
+            )
         }
         _replyingTo.value = null
         _editingMessage.value = null
     }
 
-    fun send(silent: Boolean = false, scheduleAtMs: Long? = null) {
+    fun send(
+        silent: Boolean = false,
+        scheduleAtMs: Long? = null,
+        enterSnapshot: ComposerInputSnapshot? = null,
+    ) {
         val rawText = _composerText.value
         val trimmed = rawText.trim()
-        if (trimmed.isEmpty() || _isSending.value) return
-
         val editing = _editingMessage.value
+        if (trimmed.isEmpty()) return
+        if (editing != null && _isSending.value) return
+
         val replyTo = _replyingTo.value
 
         val (effectiveSilent, effectiveText) = if (editing == null && trimmed.startsWith("/silent ")) {
@@ -299,6 +510,43 @@ class ChatViewModel(
         }
         if (effectiveText.isEmpty()) return
 
+        if (editing == null) {
+            // Clear draft snapshot synchronously BEFORE network send so rapid follow-up typing
+            // or a late ACK/failure never erases new text.
+            composerSend.noteDraftChange()
+            repository.draftStore.clear(repository.myUserId.value, chatId)
+            _composerText.value = ""
+            _replyingTo.value = null
+
+            viewModelScope.launch {
+                _errorBanner.value = null
+                try {
+                    repository.sendTextMessage(
+                        chatId = chatId,
+                        text = effectiveText,
+                        replyToId = replyTo?.id,
+                        silent = effectiveSilent,
+                        scheduleAtMs = scheduleAtMs,
+                        onOptimisticCreated = { cid ->
+                            if (scheduleAtMs == null && enterSnapshot != null) {
+                                _activeEnterTransition.value = ActiveTextEnterTransition(
+                                    cid = cid,
+                                    text = effectiveText,
+                                    startBoundsInWindow = enterSnapshot.boundsInWindow,
+                                    lineCount = enterSnapshot.lineCount,
+                                )
+                            }
+                        },
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _errorBanner.value = e.readableMessage()
+                }
+            }
+            return
+        }
+
         val submittedRevision = composerSend.snapshot()
         _isSending.value = true
         viewModelScope.launch {
@@ -307,17 +555,7 @@ class ChatViewModel(
                 composerSend.submit(
                     revision = submittedRevision,
                     send = {
-                        if (editing != null) {
-                            repository.editMessage(chatId, editing.id, effectiveText)
-                        } else {
-                            repository.sendTextMessage(
-                                chatId = chatId,
-                                text = effectiveText,
-                                replyToId = replyTo?.id,
-                                silent = effectiveSilent,
-                                scheduleAtMs = scheduleAtMs,
-                            )
-                        }
+                        repository.editMessage(chatId, editing.id, effectiveText)
                     },
                     onUnchangedSuccess = {
                         _editingMessage.value = null
@@ -353,6 +591,14 @@ class ChatViewModel(
         if (message.id == 0L) return
         viewModelScope.launch {
             runCatching { repository.deleteMessages(chatId, listOf(message.id), forMe) }
+                .onFailure { _errorBanner.value = it.readableMessage() }
+        }
+    }
+
+    fun retryMessage(message: MessageDto) {
+        val cid = message.cid ?: return
+        viewModelScope.launch {
+            runCatching { repository.retryOutboxMessage(chatId, cid) }
                 .onFailure { _errorBanner.value = it.readableMessage() }
         }
     }
@@ -484,6 +730,18 @@ class ChatViewModel(
         val settings: AppSettings,
         val ghostActive: Boolean,
         val items: List<ChatMessageItem>,
+        val hasMoreNewer: Boolean,
+    )
+
+    suspend fun loadRawJson(messageId: Long): String =
+        withContext(Dispatchers.IO) { repository.getMessageRawJson(chatId, messageId) }
+
+    private data class ErrorSlice(
+        val target: MessageDto?,
+        val entries: List<EditHistoryEntryDto>,
+        val err: String?,
+        val syncErr: String?,
+        val storageErr: StorageErrorInfo?,
     )
 
     private data class ComposerSlice(

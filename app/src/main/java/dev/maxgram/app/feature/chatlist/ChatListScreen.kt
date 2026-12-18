@@ -1,6 +1,7 @@
 package dev.maxgram.app.feature.chatlist
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,10 +29,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Menu
@@ -42,18 +45,22 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -67,8 +74,10 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,6 +97,7 @@ import dev.maxgram.app.core.rust.uniffi.ConnectionStateDto
 import dev.maxgram.app.core.rust.uniffi.FtsSearchHitDto
 import dev.maxgram.app.ui.components.MaxAvatar
 import dev.maxgram.app.ui.theme.LocalMaxColors
+import dev.maxgram.app.ui.theme.MaxMotion
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -108,6 +118,14 @@ fun ChatListScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(pageCount = { state.tabs.size.coerceAtLeast(1) })
+    var showCategoriesSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.tabs.size) {
+        val last = (state.tabs.size - 1).coerceAtLeast(0)
+        if (pagerState.currentPage > last) {
+            pagerState.scrollToPage(last)
+        }
+    }
 
     val keyboard = LocalSoftwareKeyboardController.current
     val closeSearch: () -> Unit = {
@@ -132,7 +150,7 @@ fun ChatListScreen(
                 ) {
                     MaxAvatar(
                         title = state.myDisplayName,
-                        avatarUrl = null,
+                        avatarUrl = state.myAvatarUrl,
                         id = state.myUserId,
                         size = 58.dp,
                     )
@@ -347,48 +365,99 @@ fun ChatListScreen(
                             }
                         }
 
-                        if (!state.searchActive && state.tabs.size > 1) {
-                            PrimaryScrollableTabRow(
-                                selectedTabIndex = pagerState.currentPage.coerceAtMost(state.tabs.lastIndex),
-                                containerColor = Color.Transparent,
-                                contentColor = colors.accent,
-                                edgePadding = 12.dp,
-                                divider = { HorizontalDivider(color = colors.divider) },
+                        if (!state.searchActive && state.tabs.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                state.tabs.forEachIndexed { index, tab ->
-                                    val selected = pagerState.currentPage == index
-                                    Tab(
-                                        selected = selected,
-                                        onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
-                                        text = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            ) {
-                                                Text(
-                                                    text = tab.title,
-                                                    color = if (selected) colors.accent else colors.secondaryText,
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                )
-                                                if (tab.badgeCount > 0) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(10.dp))
-                                                            .background(
-                                                                if (selected) colors.accent else colors.mutedBadge,
+                                PrimaryScrollableTabRow(
+                                    selectedTabIndex = pagerState.currentPage.coerceAtMost(state.tabs.lastIndex),
+                                    containerColor = Color.Transparent,
+                                    contentColor = colors.accent,
+                                    edgePadding = 12.dp,
+                                    divider = { HorizontalDivider(color = colors.divider) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    state.tabs.forEachIndexed { index, tab ->
+                                        val selected = pagerState.currentPage == index
+                                        Tab(
+                                            selected = selected,
+                                            onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
+                                            text = {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Text(
+                                                        text = tab.title,
+                                                        color = if (selected) colors.accent else colors.secondaryText,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    )
+                                                    if (tab.badgeCount > 0) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(
+                                                                    if (selected) colors.accent else colors.mutedBadge,
+                                                                )
+                                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                                        ) {
+                                                            Text(
+                                                                text = tab.badgeCount.toString(),
+                                                                color = if (selected) colors.onAccent else Color.White,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.SemiBold,
                                                             )
-                                                            .padding(horizontal = 6.dp, vertical = 1.dp),
-                                                    ) {
-                                                        Text(
-                                                            text = tab.badgeCount.toString(),
-                                                            color = if (selected) colors.onAccent else Color.White,
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                        )
+                                                        }
                                                     }
                                                 }
-                                            }
-                                        },
+                                            },
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { showCategoriesSheet = true },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Добавить категорию",
+                                        tint = colors.secondaryText,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        state.syncError?.let { err ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colors.antiDeleteBorder.copy(alpha = 0.14f))
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.antiDeleteBorder,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = viewModel::retrySync) {
+                                    Text("Повторить")
+                                }
+                                IconButton(
+                                    onClick = viewModel::dismissSyncError,
+                                    modifier = Modifier.size(20.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Скрыть",
+                                        tint = colors.antiDeleteBorder,
+                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
                             }
@@ -419,7 +488,11 @@ fun ChatListScreen(
                         item {
                             SectionHeader("Чаты (${matchedChats.size})")
                         }
-                        items(matchedChats, key = { "chat_${it.id}" }) { chat ->
+                        items(
+                            items = matchedChats,
+                            key = { "chat_${it.id}" },
+                            contentType = { "search_chat" },
+                        ) { chat ->
                             ChatRow(
                                 chat = chat,
                                 onClick = { onOpenChat(chat.id) },
@@ -431,7 +504,11 @@ fun ChatListScreen(
                         item {
                             SectionHeader("Сообщения в локальном FTS5 (${state.ftsHits.size})")
                         }
-                        items(state.ftsHits, key = { "fts_${it.chatId}_${it.messageId}" }) { hit ->
+                        items(
+                            items = state.ftsHits,
+                            key = { "fts_${it.chatId}_${it.messageId}" },
+                            contentType = { "search_fts" },
+                        ) { hit ->
                             FtsHitRow(hit = hit, onClick = { onOpenSearchHit(hit) })
                         }
                     }
@@ -457,9 +534,19 @@ fun ChatListScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 88.dp),
                         ) {
-                            items(chats, key = { it.id }) { chat ->
-                                ChatRow(
+                            items(
+                                items = chats,
+                                key = { it.id },
+                                contentType = { "dialog_row" },
+                            ) { chat ->
+                                TelegramDialogRow(
                                     chat = chat,
+                                    modifier = Modifier.animateItem(
+                                        placementSpec = tween(
+                                            durationMillis = MaxMotion.DialogItemDurationMs,
+                                            easing = MaxMotion.EaseOutEasing,
+                                        ),
+                                    ),
                                     onClick = { onOpenChat(chat.id) },
                                     onAvatarLongClick = { viewModel.openHoldPreview(chat) },
                                 )
@@ -562,6 +649,200 @@ fun ChatListScreen(
             },
         )
     }
+
+    if (showCategoriesSheet) {
+        CategoriesManagementSheet(
+            tabs = state.tabs,
+            customTabs = state.settings.customTabs,
+            onTogglePreset = { preset -> viewModel.togglePresetTab(preset) },
+            onAddCustom = { title, unreadOnly, mutedOnly, types ->
+                viewModel.addCustomTab(title, unreadOnly, mutedOnly, types)
+            },
+            onRemoveCustom = { id -> viewModel.removeCustomTab(id) },
+            onDismiss = { showCategoriesSheet = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CategoriesManagementSheet(
+    tabs: List<ChatTabItem>,
+    customTabs: List<dev.maxgram.app.core.prefs.CustomChatTab>,
+    onTogglePreset: (dev.maxgram.app.core.prefs.CustomChatTab) -> Unit,
+    onAddCustom: (title: String, unreadOnly: Boolean, mutedOnly: Boolean, types: Set<String>) -> Unit,
+    onRemoveCustom: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalMaxColors.current
+    var newTitle by remember { mutableStateOf("") }
+    var unreadOnly by remember { mutableStateOf(false) }
+    var mutedOnly by remember { mutableStateOf(false) }
+    var includeDialogs by remember { mutableStateOf(false) }
+    var includeGroups by remember { mutableStateOf(false) }
+    var includeChannels by remember { mutableStateOf(false) }
+
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surfaceBar,
+        contentColor = colors.primaryText,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Категории и вкладки",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.primaryText,
+            )
+            Text(
+                text = "Папки от MAX отображаются по умолчанию. Вы можете добавить свои вкладки ниже.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.secondaryText,
+            )
+
+            val serverTabs = tabs.filter { it.isServerFolder || (!it.isCustom && it.id == "all") }
+            if (serverTabs.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    serverTabs.take(4).forEach { tab ->
+                        FilterChip(
+                            selected = true,
+                            onClick = {},
+                            enabled = false,
+                            label = { Text("${tab.title} · MAX", maxLines = 1) },
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "Быстрые вкладки",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.accent,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PRESET_CUSTOM_TABS.chunked(3).forEach { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowPresets.forEach { preset ->
+                            val enabled = customTabs.any { it.id == preset.id }
+                            FilterChip(
+                                selected = enabled,
+                                onClick = { onTogglePreset(preset) },
+                                label = { Text(preset.title, maxLines = 1) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            val manualTabs = customTabs.filterNot { ct -> PRESET_CUSTOM_TABS.any { it.id == ct.id } }
+            if (manualTabs.isNotEmpty()) {
+                HorizontalDivider(color = colors.divider)
+                Text(
+                    text = "Мои категории",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.accent,
+                )
+                manualTabs.forEach { tab ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = tab.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.primaryText,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = { onRemoveCustom(tab.id) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Удалить",
+                                tint = colors.antiDeleteBorder,
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = colors.divider)
+            Text(
+                text = "Создать свою вкладку",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.accent,
+            )
+            OutlinedTextField(
+                value = newTitle,
+                onValueChange = { newTitle = it },
+                placeholder = { Text("Название (например, Работа)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = includeDialogs,
+                    onClick = { includeDialogs = !includeDialogs },
+                    label = { Text("Личные") },
+                )
+                FilterChip(
+                    selected = includeGroups,
+                    onClick = { includeGroups = !includeGroups },
+                    label = { Text("Группы") },
+                )
+                FilterChip(
+                    selected = includeChannels,
+                    onClick = { includeChannels = !includeChannels },
+                    label = { Text("Каналы") },
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = unreadOnly,
+                    onClick = { unreadOnly = !unreadOnly },
+                    label = { Text("Непрочитанные") },
+                )
+                FilterChip(
+                    selected = mutedOnly,
+                    onClick = { mutedOnly = !mutedOnly },
+                    label = { Text("Без звука") },
+                )
+            }
+            Button(
+                onClick = {
+                    val types = buildSet {
+                        if (includeDialogs) add("DIALOG")
+                        if (includeGroups) add("CHAT")
+                        if (includeChannels) add("CHANNEL")
+                    }
+                    onAddCustom(newTitle, unreadOnly, mutedOnly, types)
+                    newTitle = ""
+                    unreadOnly = false
+                    mutedOnly = false
+                    includeDialogs = false
+                    includeGroups = false
+                    includeChannels = false
+                },
+                enabled = newTitle.trim().isNotEmpty(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Добавить вкладку")
+            }
+        }
+    }
 }
 
 @Composable
@@ -600,7 +881,7 @@ private fun ConnectionSubtitle(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatRow(
+internal fun ChatRow(
     chat: ChatDto,
     onClick: () -> Unit,
     onAvatarLongClick: () -> Unit,

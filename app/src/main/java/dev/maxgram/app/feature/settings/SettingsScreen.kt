@@ -52,9 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.maxgram.app.core.prefs.AppPreferences
-import dev.maxgram.app.core.prefs.DevicePresetOption
-import dev.maxgram.app.core.prefs.ResourceProfileOption
 import dev.maxgram.app.core.prefs.ThemePreset
+import dev.maxgram.app.core.rust.AndroidDeviceProfile
 import dev.maxgram.app.core.rust.MaxRepository
 import dev.maxgram.app.ui.theme.LocalMaxColors
 import kotlinx.coroutines.launch
@@ -175,7 +174,7 @@ fun SettingsScreen(
                 )
             }
 
-            SettingsCard("Сеть и отпечаток устройства") {
+            SettingsCard("Сеть") {
                 OutlinedTextField(
                     value = proxyDraft,
                     onValueChange = { proxyDraft = it },
@@ -206,49 +205,13 @@ fun SettingsScreen(
                     }
                 }
 
+                val deviceUa = remember(context) { AndroidDeviceProfile.buildUserAgent(context) }
                 HorizontalDivider(color = colors.divider, modifier = Modifier.padding(vertical = 10.dp))
                 Text(
-                    text = "DevicePreset (USER_AGENT)",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Устройство: ${deviceUa.deviceName} · ${deviceUa.osVersion} (${deviceUa.arch})",
+                    style = MaterialTheme.typography.bodySmall,
                     color = colors.secondaryText,
                 )
-                DevicePresetOption.entries.forEach { preset ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { scope.launch { preferences.setDevicePreset(preset) } }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = settings.devicePreset == preset,
-                            onClick = { scope.launch { preferences.setDevicePreset(preset) } },
-                        )
-                        Text(preset.label, color = colors.primaryText)
-                    }
-                }
-
-                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(vertical = 10.dp))
-                Text(
-                    text = "Профиль памяти SDK (ResourceProfile)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.secondaryText,
-                )
-                ResourceProfileOption.entries.forEach { profile ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { scope.launch { preferences.setResourceProfile(profile) } }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = settings.resourceProfile == profile,
-                            onClick = { scope.launch { preferences.setResourceProfile(profile) } },
-                        )
-                        Text(profile.label, color = colors.primaryText)
-                    }
-                }
             }
 
             SettingsCard("Android 16 фон и уведомления") {

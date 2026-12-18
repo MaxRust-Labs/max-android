@@ -4,7 +4,7 @@ import android.content.Context
 import android.util.Log
 import dev.maxgram.app.core.prefs.AppPreferences
 import dev.maxgram.app.core.prefs.AppSettings
-import dev.maxgram.app.core.prefs.ResourceProfileOption
+import dev.maxgram.app.core.prefs.DraftStore
 import dev.maxgram.app.core.rust.uniffi.AuthStateDto
 import dev.maxgram.app.core.rust.uniffi.ChatDto
 import dev.maxgram.app.core.rust.uniffi.ClientOptionsDto
@@ -16,25 +16,23 @@ import dev.maxgram.app.core.rust.uniffi.FtsSearchHitDto
 import dev.maxgram.app.core.rust.uniffi.IntegrityInfoDto
 import dev.maxgram.app.core.rust.uniffi.MaxAndroidBridge
 import dev.maxgram.app.core.rust.uniffi.MaxEventListener
+import dev.maxgram.app.core.rust.uniffi.MessageCursorDto
 import dev.maxgram.app.core.rust.uniffi.MessageDto
-import dev.maxgram.app.core.rust.uniffi.ResourceProfileDto
 import dev.maxgram.app.core.rust.uniffi.UpdateEventDto
 import dev.maxgram.app.core.rust.uniffi.createBridge
 import dev.maxgram.app.core.rust.uniffi.initAndroidLogging
 import dev.maxgram.app.core.stealth.ExifStripper
 import dev.maxgram.app.core.stealth.GhostModePolicy
+import dev.maxgram.app.core.stealth.GhostReadStore
+import dev.maxgram.app.feature.chat.ChatScrollMemory
+import dev.maxgram.app.feature.chat.ScrollAnchorPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -42,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 class MaxRepository(
     private val context: Context,
@@ -66,25 +65,195 @@ class MaxRepository(
     private val _myDisplayName = MutableStateFlow("MaxGram")
     val myDisplayName: StateFlow<String> = _myDisplayName.asStateFlow()
 
+    private val _myAvatarUrl = MutableStateFlow<String?>(null)
+    val myAvatarUrl: StateFlow<String?> = _myAvatarUrl.asStateFlow()
+
     private val _isLoggedIn = MutableStateFlow(false)
     val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
     private val _sessionExpired = MutableStateFlow(false)
     val sessionExpired: StateFlow<Boolean> = _sessionExpired.asStateFlow()
 
-    private val _chats = MutableStateFlow<List<ChatDto>>(emptyList())
-    val chats: StateFlow<List<ChatDto>> = _chats.asStateFlow()
-
-    private val _folders = MutableStateFlow<List<FolderDto>>(emptyList())
-    val folders: StateFlow<List<FolderDto>> = _folders.asStateFlow()
-
-    private val _messagesByChat = MutableStateFlow<Map<Long, List<MessageDto>>>(emptyMap())
-    val messagesByChat: StateFlow<Map<Long, List<MessageDto>>> = _messagesByChat.asStateFlow()
-
     private val _typingByChat = MutableStateFlow<Map<Long, String?>>(emptyMap())
     val typingByChat: StateFlow<Map<Long, String?>> = _typingByChat.asStateFlow()
 
+    private val _activeChatId = MutableStateFlow<Long?>(null)
+    val activeChatId: StateFlow<Long?> = _activeChatId.asStateFlow()
+
     @Volatile private var foreground = false
+
+    val scrollMemory = ChatScrollMemory(File(context.filesDir, "scroll_memory.json"))
+    var scrollAnchorPolicy = ScrollAnchorPolicy()
+    val ghostReadStore = GhostReadStore(File(context.filesDir, "ghost_reads.json"), asyncPersist = true)
+    val draftStore = DraftStore(File(context.filesDir, "drafts.json"))
+
+    private val chatBackend = object : ChatStoreBackend {
+        override suspend fun listChats(filter: String, folderId: String?): List<ChatDto> =
+            bridge?.listChats(filter, folderId).orEmpty()
+
+        override suspend fun listFolders(): List<FolderDto> =
+            bridge?.listFolders().orEmpty()
+
+        override suspend fun getChat(chatId: Long): ChatDto? =
+            bridge?.getChat(chatId)
+
+        override suspend fun getChatsByIds(chatIds: List<Long>): List<ChatDto> =
+            bridge?.getChatsByIds(chatIds).orEmpty()
+
+        override suspend fun fetchChatsInfo(chatIds: List<Long>): List<ChatDto> =
+            bridge?.fetchChatsInfo(chatIds).orEmpty()
+    }
+
+    val chatRepository = ChatRepository(backendProvider = { chatBackend })
+    val chats: StateFlow<List<ChatDto>> = chatRepository.chats
+    val folders: StateFlow<List<FolderDto>> = chatRepository.folders
+
+    private val messageBackend = object : MessageStoreBackend {
+        override suspend fun getMessagesLocalBeforeCursor(
+            chatId: Long,
+            cursor: MessageCursorDto?,
+            limit: Long,
+        ): List<MessageDto> = ensureBridge().getMessagesLocalBeforeCursor(chatId, cursor, limit)
+
+        override suspend fun getMessagesLocalAfterCursor(
+            chatId: Long,
+            cursor: MessageCursorDto,
+            limit: Long,
+        ): List<MessageDto> = ensureBridge().getMessagesLocalAfterCursor(chatId, cursor, limit)
+
+        override suspend fun fetchChatHistory(
+            chatId: Long,
+            fromMs: Long,
+            backward: Int,
+            forward: Int,
+        ): List<MessageDto> = ensureBridge().fetchChatHistory(chatId, fromMs, backward, forward)
+    }
+
+    val messageRepository = MessageRepository(backendProvider = { messageBackend })
+
+    val messagesByChat: StateFlow<Map<Long, List<MessageDto>>> = messageRepository.messagesByChat
+    val hasMoreNewerByChat: StateFlow<Map<Long, Boolean>> = messageRepository.hasMoreNewerByChat
+    val deferredCountByChat: StateFlow<Map<Long, Int>> = messageRepository.deferredCountByChat
+
+    private val syncDelegate = object : SyncEventDelegate {
+        override fun onConnectionChanged(state: ConnectionStateDto) {
+            _connectionState.value = state
+            if (state is ConnectionStateDto.Connected) {
+                scope.launch { measurePing() }
+            }
+        }
+
+        override suspend fun onLoggedIn(userId: Long, displayName: String) {
+            _isLoggedIn.value = true
+            _myUserId.value = userId
+            _myDisplayName.value = displayName
+            _myAvatarUrl.value = runCatching { bridge?.myAvatarUrl() }.getOrNull()
+            refreshChatsAndFolders()
+        }
+
+        override suspend fun onProfileUpdated(userId: Long, displayName: String, avatarUrl: String?) {
+            if (userId != 0L) {
+                _myUserId.value = userId
+            }
+            if (displayName.isNotBlank()) {
+                _myDisplayName.value = displayName
+            }
+            if (!avatarUrl.isNullOrBlank()) {
+                _myAvatarUrl.value = avatarUrl
+            }
+        }
+
+        override suspend fun onRefreshChatsAndFolders() {
+            refreshChatsAndFolders()
+        }
+
+        override suspend fun onChatUpdated(chat: ChatDto) {
+            val uid = _myUserId.value
+            if (uid != 0L) {
+                ghostReadStore.noteServer(uid, chat.id, serverUnread = chat.unreadCount)
+            }
+            chatRepository.applyChatUpdated(withGhostUnread(uid, chat))
+        }
+
+        override suspend fun onReadMark(chatId: Long, unreadCount: Int, markMs: Long) {
+            val uid = _myUserId.value
+            if (uid != 0L) {
+                ghostReadStore.noteServer(uid, chatId, serverUnread = unreadCount, serverOwnMarkMs = markMs)
+            }
+            val current = chatRepository.chatsById.value[chatId]
+            if (current != null) {
+                val updated = withGhostUnread(uid, current.copy(unreadCount = unreadCount))
+                chatRepository.applyChatUpdated(updated)
+            } else {
+                chatRepository.refreshSingleChat(chatId)
+            }
+        }
+
+        override suspend fun onChatMessageChanged(chatId: Long) {
+            val uid = _myUserId.value
+            val fetched = runCatching {
+                chatBackend.getChat(chatId) ?: chatBackend.fetchChatsInfo(listOf(chatId)).firstOrNull()
+            }.getOrNull() ?: return
+            if (uid != 0L) {
+                ghostReadStore.noteServer(uid, chatId, serverUnread = fetched.unreadCount)
+            }
+            chatRepository.applyChatUpdated(withGhostUnread(uid, fetched))
+        }
+
+        override suspend fun onRefreshFoldersOnly() {
+            chatRepository.refreshFoldersOnly()
+        }
+
+        override suspend fun onPresenceUpdated(userId: Long, isOnline: Boolean) {
+            val affected = chatRepository.chatsById.value.values.filter { it.partnerId == userId }
+            for (chat in affected) {
+                if (chat.isOnline != isOnline) {
+                    chatRepository.applyChatUpdated(chat.copy(isOnline = isOnline))
+                }
+            }
+        }
+
+        override fun onTyping(chatId: Long, label: String?) {
+            if (label == null) {
+                _typingByChat.update { it - chatId }
+            } else {
+                _typingByChat.update { it + (chatId to label) }
+            }
+            chatRepository.applyTyping(chatId, label)
+        }
+
+        override fun onSessionExpired() {
+            clearAccountState(expired = true)
+        }
+
+        override suspend fun onLagged(skipped: Long) {
+            val active = _activeChatId.value
+            runCatching { ensureBridge().reconcileAfterLag(active) }
+            refreshChatsAndFolders()
+            active?.let { cid ->
+                messageRepository.reconcileActiveChat(cid)
+            }
+        }
+    }
+
+    val syncManager = SyncManager(
+        scope = scope,
+        messageRepository = messageRepository,
+        delegate = syncDelegate,
+    )
+
+    val events: SharedFlow<UpdateEventDto> = syncManager.events
+    val syncError: StateFlow<String?> = syncManager.syncError
+    val storageError: StateFlow<StorageErrorInfo?> = syncManager.storageError
+    val syncDiagnostics: StateFlow<SyncDiagnostics> = syncManager.diagnostics
+
+    private val sessionMutex = Mutex()
+    private val reconnectMutex = Mutex()
+    private val nextCid = AtomicLong(System.currentTimeMillis() * 1000L)
+    @Volatile private var sessionEpoch = 1L
+    private var appliedConnectOptions: ClientOptionsDto? = null
+
+    fun nextClientMessageId(): Long = nextCid.incrementAndGet()
 
     fun setForeground(visible: Boolean) {
         foreground = visible
@@ -95,48 +264,22 @@ class MaxRepository(
 
     fun isChatVisible(chatId: Long): Boolean = foreground && activeChatId.value == chatId
 
-    private val _activeChatId = MutableStateFlow<Long?>(null)
-    val activeChatId: StateFlow<Long?> = _activeChatId.asStateFlow()
+    fun dismissSyncError() {
+        syncManager.clearError()
+    }
 
-    private val _events = MutableSharedFlow<UpdateEventDto>(extraBufferCapacity = 256)
-    val events: SharedFlow<UpdateEventDto> = _events.asSharedFlow()
-
-    private val sessionMutex = Mutex()
-    private var consumer: Job? = null
-    private var appliedConnectOptions: ClientOptionsDto? = null
-
-    // Each native client owns a queue. Late callbacks cannot reach its successor.
-    private suspend fun replaceListener(): MaxEventListener {
-        consumer?.cancelAndJoin()
-        val updates = Channel<UpdateEventDto>(Channel.UNLIMITED)
-        consumer = scope.launch {
-            for (event in updates) {
-                try {
-                    _events.emit(event)
-                    handleUpdateEvent(event)
-                    if (event is UpdateEventDto.SessionExpired) break
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    Log.w("MaxRepository", "Could not apply a session update")
-                }
-            }
-        }.also { job -> job.invokeOnCompletion { updates.cancel() } }
-        return object : MaxEventListener {
-            override fun onEvent(event: UpdateEventDto) {
-                updates.trySend(event)
-            }
-        }
+    fun dismissStorageError() {
+        syncManager.clearStorageError()
     }
 
     private suspend fun <T> connect(block: suspend (MaxEventListener) -> T): T {
-        val listener = replaceListener()
+        val listener = syncManager.replaceListener()
         _connectionState.value = ConnectionStateDto.Connecting
         _sessionExpired.value = false
         try {
             return block(listener)
         } catch (e: Exception) {
-            consumer?.cancel()
+            syncManager.cancelActive()
             _connectionState.value = ConnectionStateDto.Disconnected
             throw e
         }
@@ -150,9 +293,9 @@ class MaxRepository(
                 _settings.value = newSettings
                 val b = bridge
                 if (b != null && (prev.proxyUrl != newSettings.proxyUrl ||
-                        prev.devicePreset != newSettings.devicePreset ||
                         prev.preserveDeletedMessages != newSettings.preserveDeletedMessages ||
-                        prev.resourceProfile != newSettings.resourceProfile)
+                        prev.deviceIdMode != newSettings.deviceIdMode ||
+                        prev.customDeviceId != newSettings.customDeviceId)
                 ) {
                     b.updateOptions(newSettings.toClientOptions())
                 }
@@ -170,18 +313,14 @@ class MaxRepository(
         return File(dir, "max_session.db").absolutePath
     }
 
-    private fun ResourceProfileOption.toDto(): ResourceProfileDto = when (this) {
-        ResourceProfileOption.COMPACT -> ResourceProfileDto.COMPACT
-        ResourceProfileOption.STANDARD -> ResourceProfileDto.STANDARD
-        ResourceProfileOption.DESKTOP -> ResourceProfileDto.DESKTOP
-    }
-
     private fun AppSettings.toClientOptions(): ClientOptionsDto = ClientOptionsDto(
         dbPath = dbFilePath(),
         proxyUrl = proxyUrl.trim().takeIf { it.isNotEmpty() },
-        devicePreset = devicePreset.id,
+        devicePreset = "",
+        userAgent = AndroidDeviceProfile.buildUserAgent(context),
+        deviceId = if (_isLoggedIn.value) null else AndroidDeviceProfile.resolveDeviceId(context, this),
         preserveDeletedMessages = preserveDeletedMessages,
-        resourceProfile = resourceProfile.toDto(),
+        resourceProfile = AndroidDeviceProfile.autoResourceProfile(context),
         connectTimeoutSecs = 15u,
         requestTimeoutSecs = 20u,
         maxReconnectAttempts = null,
@@ -228,9 +367,8 @@ class MaxRepository(
         }
     }
 
-    suspend fun requestAuthCode(phone: String, resend: Boolean = false): AuthStateDto {
-        return ensureBridge().requestAuthCode(phone, resend)
-    }
+    suspend fun requestAuthCode(phone: String, resend: Boolean = false): AuthStateDto =
+        ensureBridge().requestAuthCode(phone, resend)
 
     suspend fun verifyAuthCode(code: String): AuthStateDto {
         val res = ensureBridge().verifyAuthCode(code)
@@ -260,11 +398,10 @@ class MaxRepository(
         _isLoggedIn.value = true
         _myUserId.value = userId
         _myDisplayName.value = displayName
+        _myAvatarUrl.value = runCatching { bridge?.myAvatarUrl() }.getOrNull()
         refreshChatsAndFolders()
         measurePing()
     }
-
-    private val reconnectMutex = Mutex()
 
     suspend fun reconnectNow() {
         val b = bridge ?: return
@@ -291,6 +428,8 @@ class MaxRepository(
                     }
                 }
             }
+            syncManager.clearError()
+            _activeChatId.value?.let { messageRepository.reconcileActiveChat(it) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -308,52 +447,58 @@ class MaxRepository(
         }
     }
 
+    private fun withGhostUnread(accountId: Long, chat: ChatDto): ChatDto {
+        if (accountId == 0L) return chat
+        if (!GhostModePolicy.isGhostActiveForChat(_settings.value.ghost, chat.id)) return chat
+        val effective = ghostReadStore.effectiveUnread(
+            accountId = accountId,
+            chatId = chat.id,
+            serverUnread = chat.unreadCount,
+            lastMessageTimeMs = chat.lastMessageTimeMs,
+        )
+        return if (effective == chat.unreadCount) chat else chat.copy(unreadCount = effective)
+    }
+
     suspend fun refreshChatsAndFolders() {
         val b = bridge ?: return
-        _chats.value = b.listChats("", null)
-        _folders.value = b.listFolders()
+        val uid = _myUserId.value
+        val rawChats = b.listChats("", null).map { chat ->
+            if (uid != 0L) {
+                ghostReadStore.noteServer(uid, chat.id, serverUnread = chat.unreadCount)
+            }
+            withGhostUnread(uid, chat)
+        }
+        val foldersList = b.listFolders()
+        chatRepository.setSnapshot(rawChats, foldersList)
     }
 
     suspend fun filteredChats(filter: String, folderId: String?): List<ChatDto> {
         val b = bridge ?: return emptyList()
-        return b.listChats(filter, folderId)
+        val uid = _myUserId.value
+        return b.listChats(filter, folderId).map { withGhostUnread(uid, it) }
     }
+
+    suspend fun getMessageRawJson(chatId: Long, messageId: Long): String =
+        runCatching { ensureBridge().getMessageRawJson(chatId, messageId) }.getOrDefault("")
 
     // Search context is intentionally not merged with the live timeline: there may be a gap.
     suspend fun readLocalSearchPage(chatId: Long, beforeTimeMs: Long): List<MessageDto> =
         ensureBridge().getMessagesLocal(chatId, beforeTimeMs, 60)
 
-    suspend fun loadLocalMessages(chatId: Long, beforeTimeMs: Long? = null, limit: Long = 50): List<MessageDto> {
-        val b = ensureBridge()
-        val loaded = b.getMessagesLocal(chatId, beforeTimeMs, limit)
-        if (beforeTimeMs == null) {
-            _messagesByChat.update { it + (chatId to loaded) }
-        } else if (loaded.isNotEmpty()) {
-            _messagesByChat.update { map ->
-                val existing = map[chatId].orEmpty()
-                val merged = (loaded + existing)
-                    .distinctBy { if (it.id != 0L) "id:${it.id}" else "t:${it.timeMs}:${it.text}" }
-                    .sortedWith(compareBy<MessageDto> { it.timeMs }.thenBy { it.id })
-                map + (chatId to merged)
-            }
-        }
-        return loaded
-    }
+    suspend fun openChat(chatId: Long): List<MessageDto> = messageRepository.openChat(chatId)
 
-    suspend fun fetchRemoteHistory(chatId: Long, fromMs: Long = 0L, backward: Int = 50): List<MessageDto> {
-        val b = ensureBridge()
-        val fetched = b.fetchChatHistory(chatId, fromMs, backward)
-        val reloaded = b.getMessagesLocal(chatId, null, 80)
-        _messagesByChat.update { map ->
-            val current = map[chatId].orEmpty()
-            val merged = (current + reloaded + fetched)
-                .distinctBy { if (it.id != 0L) "id:${it.id}" else "t:${it.timeMs}:${it.text}" }
-                .sortedWith(compareBy<MessageDto> { it.timeMs }.thenBy { it.id })
-            map + (chatId to merged)
-        }
-        refreshChatsAndFolders()
-        return fetched
-    }
+    suspend fun loadOlderHistory(chatId: Long, canFetchRemote: Boolean): Boolean =
+        messageRepository.loadOlder(chatId, canFetchRemote)
+
+    suspend fun loadNewerHistory(chatId: Long): Boolean = messageRepository.loadNewer(chatId)
+
+    suspend fun jumpToLatest(chatId: Long) = messageRepository.jumpToLatest(chatId)
+
+    suspend fun readPreviewLocal(chatId: Long, limit: Int = 12): List<MessageDto> =
+        messageRepository.readPreviewLocal(chatId, limit)
+
+    suspend fun readPreviewRemote(chatId: Long, limit: Int = 12): List<MessageDto> =
+        messageRepository.readPreviewRemote(chatId, limit)
 
     suspend fun sendTextMessage(
         chatId: Long,
@@ -361,22 +506,77 @@ class MaxRepository(
         replyToId: Long? = null,
         silent: Boolean = false,
         scheduleAtMs: Long? = null,
+        onOptimisticCreated: ((Long) -> Unit)? = null,
     ): MessageDto {
         val b = ensureBridge()
-        val sent = b.sendTextMessage(chatId, text, replyToId, silent, scheduleAtMs)
-        if (scheduleAtMs == null) {
-            upsertMessageInState(chatId, sent)
+        val cid = if (scheduleAtMs == null) nextClientMessageId() else null
+        val epochAtStart = sessionEpoch
+        if (cid != null) {
+            val localPending = MessageDto(
+                id = 0L,
+                cid = cid,
+                seq = 0L,
+                chatId = chatId,
+                senderId = _myUserId.value,
+                senderName = _myDisplayName.value,
+                isOutgoing = true,
+                timeMs = System.currentTimeMillis(),
+                updateTimeMs = null,
+                text = text,
+                decryptedText = null,
+                isE2ee = false,
+                isEdited = false,
+                editCount = 0,
+                deletedRemotelyAt = null,
+                sendStatus = "pending",
+                isRead = false,
+                replyToId = replyToId,
+                replySenderName = null,
+                replyPreview = null,
+                forwardFromName = null,
+                attaches = emptyList(),
+                reactions = emptyList(),
+                rawJson = "{}",
+            )
+            messageRepository.upsertMessage(chatId, localPending)
+            onOptimisticCreated?.invoke(cid)
+        }
+        val sent = try {
+            b.sendTextMessage(chatId, text, replyToId, silent, scheduleAtMs, cid)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (cid != null && epochAtStart == sessionEpoch) {
+                messageRepository.applyOutboxFailed(chatId, cid, permanent = false)
+            }
+            throw e
+        }
+        if (scheduleAtMs == null && epochAtStart == sessionEpoch) {
+            val withCid = if (sent.cid == null && cid != null) sent.copy(cid = cid) else sent
+            messageRepository.upsertMessage(chatId, withCid)
             if (GhostModePolicy.shouldSendReadMark(_settings.value.ghost, chatId, triggeredByReply = true)) {
-                runCatching { b.markRead(chatId, sent.timeMs, sent.id) }
+                runCatching { b.markRead(chatId, withCid.timeMs, withCid.id) }
             }
             refreshAfterMessageChange()
+            return withCid
         }
         return sent
     }
 
+    suspend fun retryOutboxMessage(chatId: Long, cid: Long): Boolean {
+        val requeued = ensureBridge().retryOutboxMessage(chatId, cid)
+        if (requeued) {
+            val current = messageRepository.snapshot(chatId).firstOrNull { it.cid == cid }
+            if (current != null) {
+                messageRepository.upsertMessage(chatId, current.copy(sendStatus = "pending"))
+            }
+        }
+        return requeued
+    }
+
     suspend fun editMessage(chatId: Long, messageId: Long, newText: String): MessageDto {
         val updated = ensureBridge().editMessage(chatId, messageId, newText)
-        upsertMessageInState(chatId, updated)
+        messageRepository.upsertMessage(chatId, updated)
         refreshAfterMessageChange()
         return updated
     }
@@ -390,11 +590,12 @@ class MaxRepository(
 
     suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, forMe: Boolean) {
         ensureBridge().deleteMessages(chatId, messageIds, forMe)
-        val idSet = messageIds.toSet()
-        _messagesByChat.update { map ->
-            val current = map[chatId].orEmpty().filterNot { it.id in idSet }
-            map + (chatId to current)
-        }
+        messageRepository.applyMessagesDeleted(
+            chatId = chatId,
+            messageIds = messageIds,
+            preserved = false,
+            deletedAtMs = 0L,
+        )
         refreshChatsAndFolders()
     }
 
@@ -406,22 +607,21 @@ class MaxRepository(
         withoutAuthor: Boolean = false,
     ): MessageDto {
         val sent = ensureBridge().forwardMessage(toChatId, fromChatId, messageId, caption, withoutAuthor)
-        upsertMessageInState(sent.chatId, sent)
+        messageRepository.upsertMessage(sent.chatId, sent)
         refreshChatsAndFolders()
         return sent
     }
 
     suspend fun toggleReaction(chatId: Long, messageId: Long, emoji: String) {
-        val current = _messagesByChat.value[chatId].orEmpty().firstOrNull { it.id == messageId }
+        val current = messageRepository.snapshot(chatId).firstOrNull { it.id == messageId }
         val alreadyMine = current?.reactions?.any { it.emoji == emoji && it.isMine } == true
         val b = ensureBridge()
-        if (alreadyMine) {
+        val updatedReactions = if (alreadyMine) {
             b.cancelReaction(chatId, messageId)
         } else {
             b.reactMessage(chatId, messageId, emoji)
         }
-        val reloaded = b.getMessagesLocal(chatId, null, 80)
-        _messagesByChat.update { it + (chatId to reloaded) }
+        messageRepository.applyReactions(chatId, messageId, updatedReactions)
     }
 
     suspend fun markReadIfAllowed(
@@ -429,13 +629,33 @@ class MaxRepository(
         markMs: Long,
         messageId: Long?,
         forceManual: Boolean = false,
+        remainingUnreadEstimate: Int = 0,
     ) {
+        val uid = _myUserId.value
         if (!forceManual && !GhostModePolicy.shouldSendReadMark(_settings.value.ghost, chatId)) {
+            if (uid != 0L) {
+                val serverUnread = chatRepository.chatsById.value[chatId]?.unreadCount ?: 0
+                ghostReadStore.noteLocalRead(
+                    accountId = uid,
+                    chatId = chatId,
+                    messageId = messageId,
+                    markMs = markMs,
+                    left = remainingUnreadEstimate,
+                    serverUnread = serverUnread,
+                )
+                chatRepository.chatsById.value[chatId]?.let { chat ->
+                    chatRepository.applyChatUpdated(withGhostUnread(uid, chat))
+                }
+            }
             return
         }
         runCatching {
             ensureBridge().markRead(chatId, markMs, messageId)
-            refreshChatsAndFolders()
+            if (uid != 0L) {
+                ghostReadStore.markRevealed(uid, chatId, markMs)
+                ghostReadStore.forget(uid, chatId)
+            }
+            chatRepository.applyReadMark(chatId, remainingUnreadEstimate)
         }
     }
 
@@ -453,133 +673,63 @@ class MaxRepository(
             rawBytes
         }
         val sent = ensureBridge().sendPhoto(chatId, filename, payloadBytes, caption)
-        upsertMessageInState(sent.chatId, sent)
+        messageRepository.upsertMessage(sent.chatId, sent)
         refreshChatsAndFolders()
         return sent
     }
 
     suspend fun sendFile(chatId: Long, filename: String, bytes: ByteArray, caption: String? = null): MessageDto {
         val sent = ensureBridge().sendFile(chatId, filename, bytes, caption)
-        upsertMessageInState(sent.chatId, sent)
+        messageRepository.upsertMessage(sent.chatId, sent)
         refreshChatsAndFolders()
         return sent
     }
 
-    suspend fun getFileDownloadUrl(fileId: Long, chatId: Long, messageId: Long): String {
-        return ensureBridge().getFileDownloadUrl(fileId, chatId, messageId)
-    }
+    suspend fun getFileDownloadUrl(fileId: Long, chatId: Long, messageId: Long): String =
+        ensureBridge().getFileDownloadUrl(fileId, chatId, messageId)
 
-    suspend fun getEditHistory(chatId: Long, messageId: Long): List<EditHistoryEntryDto> {
-        return ensureBridge().getEditHistory(chatId, messageId)
-    }
+    suspend fun getEditHistory(chatId: Long, messageId: Long): List<EditHistoryEntryDto> =
+        ensureBridge().getEditHistory(chatId, messageId)
 
-    suspend fun searchLocalFts(query: String, chatId: Long? = null, limit: Long = 30): List<FtsSearchHitDto> {
-        return ensureBridge().searchLocalFts(query, chatId, limit)
-    }
+    suspend fun searchLocalFts(query: String, chatId: Long? = null, limit: Long = 30): List<FtsSearchHitDto> =
+        ensureBridge().searchLocalFts(query, chatId, limit)
 
-    suspend fun extractAndSaveIntegrityFromApk(apkPath: String, version: String): IntegrityInfoDto {
-        return ensureBridge().extractAndSaveIntegrityFromApk(apkPath, version)
-    }
+    suspend fun extractAndSaveIntegrityFromApk(apkPath: String, version: String): IntegrityInfoDto =
+        ensureBridge().extractAndSaveIntegrityFromApk(apkPath, version)
 
-    suspend fun getActiveIntegrityInfo(): IntegrityInfoDto? {
-        return ensureBridge().getActiveIntegrityInfo()
-    }
+    suspend fun getActiveIntegrityInfo(): IntegrityInfoDto? =
+        ensureBridge().getActiveIntegrityInfo()
 
-    suspend fun rawRpcJson(opcode: Int, jsonBody: String): String {
-        return ensureBridge().rawRpcJson(opcode.toUShort(), jsonBody)
-    }
+    suspend fun rawRpcJson(opcode: Int, jsonBody: String): String =
+        ensureBridge().rawRpcJson(opcode.toUShort(), jsonBody)
 
     suspend fun logout() = sessionMutex.withLock {
         ensureBridge().logout()
-        consumer?.cancelAndJoin()
-        consumer = null
+        syncManager.stop()
         clearAccountState(expired = false)
     }
 
     private fun clearAccountState(expired: Boolean) {
+        sessionEpoch++
         appliedConnectOptions = null
+        syncManager.cancelActive()
+        syncManager.clearError()
         _activeChatId.value = null
         _typingByChat.value = emptyMap()
         _pingMs.value = null
         _myDisplayName.value = "MaxGram"
+        _myAvatarUrl.value = null
         _sessionExpired.value = expired
         _isLoggedIn.value = false
-        _chats.value = emptyList()
-        _folders.value = emptyList()
-        _messagesByChat.value = emptyMap()
+        chatRepository.clearAll()
+        messageRepository.clearAll()
+        val prevUid = _myUserId.value
+        if (prevUid != 0L) {
+            scrollMemory.forgetAccount(prevUid)
+            ghostReadStore.forgetAccount(prevUid)
+            draftStore.forgetAccount(prevUid)
+        }
         _myUserId.value = 0L
         _connectionState.value = ConnectionStateDto.Disconnected
-    }
-
-    private fun upsertMessageInState(chatId: Long, msg: MessageDto) {
-        _messagesByChat.update { map ->
-            val list = map[chatId].orEmpty().toMutableList()
-            val idx = if (msg.id != 0L) list.indexOfFirst { it.id == msg.id } else -1
-            if (idx >= 0) {
-                list[idx] = msg
-            } else {
-                list.add(msg)
-            }
-            list.sortWith(compareBy<MessageDto> { it.timeMs }.thenBy { it.id })
-            map + (chatId to list)
-        }
-    }
-
-    private suspend fun handleUpdateEvent(event: UpdateEventDto) {
-        when (event) {
-            is UpdateEventDto.ConnectionChanged -> {
-                _connectionState.value = event.state
-                if (event.state is ConnectionStateDto.Connected) {
-                    measurePing()
-                }
-            }
-            is UpdateEventDto.LoggedIn -> {
-                _isLoggedIn.value = true
-                _myUserId.value = event.userId
-                _myDisplayName.value = event.displayName
-                refreshChatsAndFolders()
-            }
-            is UpdateEventDto.NewMessage -> {
-                upsertMessageInState(event.chatId, event.message)
-                _typingByChat.update { it - event.chatId }
-                refreshChatsAndFolders()
-            }
-            is UpdateEventDto.MessageEdited -> {
-                upsertMessageInState(event.chatId, event.message)
-                refreshChatsAndFolders()
-            }
-            is UpdateEventDto.MessagesDeleted -> {
-                if (event.preserved) {
-                    val reloaded = bridge?.getMessagesLocal(event.chatId, null, 80)
-                    if (reloaded != null) {
-                        _messagesByChat.update { it + (event.chatId to reloaded) }
-                    }
-                } else {
-                    val delSet = event.messageIds.toSet()
-                    _messagesByChat.update { map ->
-                        val filtered = map[event.chatId].orEmpty().filterNot { it.id in delSet }
-                        map + (event.chatId to filtered)
-                    }
-                }
-                refreshChatsAndFolders()
-            }
-            is UpdateEventDto.Typing -> {
-                _typingByChat.update { it + (event.chatId to event.label) }
-            }
-            is UpdateEventDto.ChatUpdated,
-            is UpdateEventDto.ReadMark,
-            is UpdateEventDto.FoldersUpdated,
-            is UpdateEventDto.PresenceUpdated -> {
-                refreshChatsAndFolders()
-            }
-            is UpdateEventDto.ReactionsChanged -> {
-                val reloaded = bridge?.getMessagesLocal(event.chatId, null, 80)
-                if (reloaded != null) {
-                    _messagesByChat.update { it + (event.chatId to reloaded) }
-                }
-            }
-            is UpdateEventDto.SessionExpired -> clearAccountState(expired = true)
-            is UpdateEventDto.Error -> Log.w("MaxRepository", "SDK reported an update error")
-        }
     }
 }

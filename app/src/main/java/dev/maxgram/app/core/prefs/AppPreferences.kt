@@ -14,10 +14,11 @@ import kotlinx.coroutines.flow.map
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "maxgram_prefs")
 
 enum class ThemePreset(val id: String, val label: String) {
-    MIDNIGHT("midnight", "Telegram Midnight"),
+    MIDNIGHT("midnight", "Telegram Dark Blue"),
+    NIGHT("night", "Telegram Night"),
     AMOLED("amoled", "AMOLED Obsidian"),
     MONET("monet", "Android 16 Monet"),
-    DAYLIGHT("daylight", "Daylight Clean");
+    DAYLIGHT("daylight", "Telegram Day");
 
     companion object {
         fun fromId(id: String?): ThemePreset =
@@ -25,28 +26,26 @@ enum class ThemePreset(val id: String, val label: String) {
     }
 }
 
-enum class DevicePresetOption(val id: String, val label: String) {
-    PIXEL_8("pixel8", "Google Pixel 8"),
-    SAMSUNG_S24("samsung_s24", "Samsung Galaxy S24"),
-    XIAOMI_14("xiaomi14", "Xiaomi 14"),
-    ONEPLUS_12("oneplus12", "OnePlus 12");
+enum class DeviceIdMode(val id: String, val label: String) {
+    RANDOM_HEX("random_hex", "Случайный hex ID (по умолчанию)"),
+    ANDROID_ID("android_id", "ANDROID_ID устройства"),
+    CUSTOM("custom", "Свой deviceId (16 hex)");
 
     companion object {
-        fun fromId(id: String?): DevicePresetOption =
-            entries.firstOrNull { it.id == id } ?: PIXEL_8
+        fun fromId(id: String?): DeviceIdMode =
+            entries.firstOrNull { it.id == id } ?: RANDOM_HEX
     }
 }
 
-enum class ResourceProfileOption(val id: String, val label: String) {
-    COMPACT("compact", "Compact (128 сообщений/чат)"),
-    STANDARD("standard", "Standard (512 сообщений/чат)"),
-    DESKTOP("desktop", "Desktop (2048 сообщений/чат)");
-
-    companion object {
-        fun fromId(id: String?): ResourceProfileOption =
-            entries.firstOrNull { it.id == id } ?: COMPACT
-    }
-}
+data class CustomChatTab(
+    val id: String,
+    val title: String,
+    val unreadOnly: Boolean = false,
+    val mutedOnly: Boolean = false,
+    val chatTypes: Set<String> = emptySet(),
+    val includeChatIds: Set<Long> = emptySet(),
+    val excludeChatIds: Set<Long> = emptySet(),
+)
 
 data class AppSettings(
     val theme: ThemePreset = ThemePreset.MIDNIGHT,
@@ -54,9 +53,10 @@ data class AppSettings(
     val preserveDeletedMessages: Boolean = true,
     val stripExif: Boolean = true,
     val proxyUrl: String = "",
-    val devicePreset: DevicePresetOption = DevicePresetOption.PIXEL_8,
-    val resourceProfile: ResourceProfileOption = ResourceProfileOption.COMPACT,
+    val deviceIdMode: DeviceIdMode = DeviceIdMode.RANDOM_HEX,
+    val customDeviceId: String = "",
     val quickReactionEmoji: String = "❤️",
+    val customTabs: List<CustomChatTab> = emptyList(),
 )
 
 class AppPreferences(private val context: Context) {
@@ -70,9 +70,10 @@ class AppPreferences(private val context: Context) {
         val PRESERVE_DELETED = booleanPreferencesKey("preserve_deleted")
         val STRIP_EXIF = booleanPreferencesKey("strip_exif")
         val PROXY_URL = stringPreferencesKey("proxy_url")
-        val DEVICE_PRESET = stringPreferencesKey("device_preset")
-        val RESOURCE_PROFILE = stringPreferencesKey("resource_profile")
+        val DEVICE_ID_MODE = stringPreferencesKey("device_id_mode")
+        val CUSTOM_DEVICE_ID = stringPreferencesKey("custom_device_id")
         val QUICK_REACTION = stringPreferencesKey("quick_reaction")
+        val CUSTOM_TABS = stringPreferencesKey("custom_chat_tabs")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -103,10 +104,64 @@ class AppPreferences(private val context: Context) {
             preserveDeletedMessages = prefs[Keys.PRESERVE_DELETED] ?: true,
             stripExif = prefs[Keys.STRIP_EXIF] ?: true,
             proxyUrl = prefs[Keys.PROXY_URL] ?: "",
-            devicePreset = DevicePresetOption.fromId(prefs[Keys.DEVICE_PRESET]),
-            resourceProfile = ResourceProfileOption.fromId(prefs[Keys.RESOURCE_PROFILE]),
+            deviceIdMode = DeviceIdMode.fromId(prefs[Keys.DEVICE_ID_MODE]),
+            customDeviceId = prefs[Keys.CUSTOM_DEVICE_ID] ?: "",
             quickReactionEmoji = prefs[Keys.QUICK_REACTION] ?: "❤️",
+            customTabs = decodeCustomTabs(prefs[Keys.CUSTOM_TABS].orEmpty()),
         )
+    }
+
+    suspend fun setCustomTabs(tabs: List<CustomChatTab>) {
+        context.dataStore.edit { it[Keys.CUSTOM_TABS] = encodeCustomTabs(tabs) }
+    }
+
+    suspend fun addCustomTab(tab: CustomChatTab) {
+        context.dataStore.edit { prefs ->
+            val existing = decodeCustomTabs(prefs[Keys.CUSTOM_TABS].orEmpty())
+            val next = if (existing.any { it.id == tab.id }) existing else existing + tab
+            prefs[Keys.CUSTOM_TABS] = encodeCustomTabs(next)
+        }
+    }
+
+    suspend fun removeCustomTab(tabId: String) {
+        context.dataStore.edit { prefs ->
+            val next = decodeCustomTabs(prefs[Keys.CUSTOM_TABS].orEmpty()).filterNot { it.id == tabId }
+            prefs[Keys.CUSTOM_TABS] = encodeCustomTabs(next)
+        }
+    }
+
+    private fun encodeCustomTabs(tabs: List<CustomChatTab>): String =
+        tabs.joinToString("\n") { t ->
+            val encTitle = java.util.Base64.getEncoder().encodeToString(t.title.toByteArray(Charsets.UTF_8))
+            listOf(
+                t.id,
+                encTitle,
+                if (t.unreadOnly) "1" else "0",
+                if (t.mutedOnly) "1" else "0",
+                t.chatTypes.joinToString(","),
+                t.includeChatIds.joinToString(","),
+                t.excludeChatIds.joinToString(","),
+            ).joinToString("\t")
+        }
+
+    private fun decodeCustomTabs(raw: String): List<CustomChatTab> {
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence().mapNotNull { line ->
+            val p = line.split('\t')
+            if (p.size < 5 || p[0].isBlank()) return@mapNotNull null
+            val title = runCatching {
+                String(java.util.Base64.getDecoder().decode(p[1]), Charsets.UTF_8)
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            CustomChatTab(
+                id = p[0],
+                title = title,
+                unreadOnly = p[2] == "1",
+                mutedOnly = p[3] == "1",
+                chatTypes = p[4].split(',').filter { it.isNotBlank() }.toSet(),
+                includeChatIds = p.getOrNull(5).orEmpty().split(',').mapNotNull { it.toLongOrNull() }.toSet(),
+                excludeChatIds = p.getOrNull(6).orEmpty().split(',').mapNotNull { it.toLongOrNull() }.toSet(),
+            )
+        }.toList()
     }
 
     suspend fun setTheme(preset: ThemePreset) {
@@ -160,12 +215,11 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.PROXY_URL] = url.trim() }
     }
 
-    suspend fun setDevicePreset(preset: DevicePresetOption) {
-        context.dataStore.edit { it[Keys.DEVICE_PRESET] = preset.id }
-    }
-
-    suspend fun setResourceProfile(profile: ResourceProfileOption) {
-        context.dataStore.edit { it[Keys.RESOURCE_PROFILE] = profile.id }
+    suspend fun setDeviceIdConfig(mode: DeviceIdMode, customId: String = "") {
+        context.dataStore.edit {
+            it[Keys.DEVICE_ID_MODE] = mode.id
+            it[Keys.CUSTOM_DEVICE_ID] = customId.trim()
+        }
     }
 
     suspend fun setQuickReaction(emoji: String) {

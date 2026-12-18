@@ -12,19 +12,25 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import dev.maxgram.app.ui.theme.LocalMaxColors
 import kotlin.math.abs
+
+private val WHITESPACE_REGEX = Regex("\\s+")
 
 private val AVATAR_PALETTES = listOf(
     Color(0xFF4BA3E3) to Color(0xFF2875B5),
@@ -46,28 +52,41 @@ fun MaxAvatar(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMaxColors.current
-    val palette = AVATAR_PALETTES[abs(id.hashCode()) % AVATAR_PALETTES.size]
-    val initials = title
-        .trim()
-        .split(Regex("\\s+"))
-        .filter { it.isNotEmpty() }
-        .take(2)
-        .map { it.first().uppercaseChar() }
-        .joinToString("")
-        .ifEmpty { "M" }
+    val context = LocalContext.current
+    val palette = remember(id) { AVATAR_PALETTES[abs(id.hashCode()) % AVATAR_PALETTES.size] }
+    val backgroundBrush = remember(isSavedMessages, palette, colors.accent) {
+        if (isSavedMessages) {
+            Brush.linearGradient(listOf(colors.accent, colors.accent.copy(alpha = 0.72f)))
+        } else {
+            Brush.linearGradient(listOf(palette.first, palette.second))
+        }
+    }
+    val initials = remember(title) {
+        title
+            .trim()
+            .split(WHITESPACE_REGEX)
+            .mapNotNull { token -> token.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar() }
+            .take(2)
+            .joinToString("")
+            .ifEmpty { "M" }
+    }
+    val imageRequest = remember(avatarUrl, context) {
+        avatarUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .memoryCacheKey(url)
+                .diskCacheKey(url)
+                .crossfade(true)
+                .build()
+        }
+    }
 
     Box(modifier = modifier.size(size)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .background(
-                    if (isSavedMessages) {
-                        Brush.linearGradient(listOf(colors.accent, colors.accent.copy(alpha = 0.72f)))
-                    } else {
-                        Brush.linearGradient(listOf(palette.first, palette.second))
-                    },
-                ),
+                .background(backgroundBrush),
             contentAlignment = Alignment.Center,
         ) {
             if (isSavedMessages) {
@@ -84,9 +103,9 @@ fun MaxAvatar(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = (size.value * 0.36f).sp,
                 )
-                if (!avatarUrl.isNullOrBlank()) {
+                if (imageRequest != null) {
                     AsyncImage(
-                        model = avatarUrl,
+                        model = imageRequest,
                         contentDescription = title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

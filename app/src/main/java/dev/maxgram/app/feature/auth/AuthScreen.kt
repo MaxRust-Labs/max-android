@@ -36,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.maxgram.app.core.prefs.DeviceIdMode
 import dev.maxgram.app.ui.theme.LocalMaxColors
 
 @Composable
@@ -66,6 +68,9 @@ fun AuthScreen(
     var pasteText by remember { mutableStateOf("") }
     var showProxyDialog by remember { mutableStateOf(false) }
     var proxyInput by remember(state.proxyUrl) { mutableStateOf(state.proxyUrl) }
+    var showAdvancedDialog by remember { mutableStateOf(false) }
+    var deviceIdModeDraft by remember(state.deviceIdMode) { mutableStateOf(state.deviceIdMode) }
+    var customDeviceIdDraft by remember(state.customDeviceId) { mutableStateOf(state.customDeviceId) }
 
     val sessionPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -331,8 +336,77 @@ fun AuthScreen(
                         else "Прокси: ${state.proxyUrl}",
                     )
                 }
+
+                TextButton(onClick = { showAdvancedDialog = true }) {
+                    Text(
+                        text = if (state.deviceIdMode == DeviceIdMode.RANDOM_HEX) {
+                            "Для продвинутых · deviceId: случайный hex"
+                        } else {
+                            "Для продвинутых · ${state.deviceIdMode.label}"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.secondaryText,
+                    )
+                }
             }
         }
+    }
+
+    if (showAdvancedDialog) {
+        AlertDialog(
+            onDismissRequest = { showAdvancedDialog = false },
+            title = { Text("Для продвинутых · deviceId") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "По умолчанию при регистрации генерируется случайный 16-символьный hex ID.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.secondaryText,
+                    )
+                    DeviceIdMode.entries.forEach { mode ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = deviceIdModeDraft == mode,
+                                onClick = { deviceIdModeDraft = mode },
+                            )
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.primaryText,
+                            )
+                        }
+                    }
+                    if (deviceIdModeDraft == DeviceIdMode.CUSTOM) {
+                        OutlinedTextField(
+                            value = customDeviceIdDraft,
+                            onValueChange = { customDeviceIdDraft = it },
+                            label = { Text("Свой deviceId (hex)") },
+                            placeholder = { Text("a1b2c3d4e5f60718") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.saveDeviceIdConfig(deviceIdModeDraft, customDeviceIdDraft)
+                        showAdvancedDialog = false
+                    },
+                ) {
+                    Text("Сохранить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAdvancedDialog = false }) {
+                    Text("Отмена")
+                }
+            },
+        )
     }
 
     if (showPasteDialog) {

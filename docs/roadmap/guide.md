@@ -23,18 +23,23 @@ Before 1.0.0 each 0.x.y is a testable step toward the next minor. For example, 0
 
 1. Identify affected versions, add a regression test and reserve the next free PATCH independently per project. Branch hotfix/0.x.y from the last stable tag of the affected line.
 2. Ship a minimal SDK patch first if needed, then update Android. Test upgrades, migrations and the original failure. Exclude unfinished main features.
-3. Release a fresh APK with higher versionCode. Port fixes to active release branches and main in affected projects. Shift both roadmaps, detailed plans, issues and compatibility records together.
+3. For an Android fix increase versionCode, test an in-place upgrade and port to the release branch and main. Shift steps only in the affected project. Record the actual APK and SDK pair.
 4. If 0.5.3 is free after 0.5.2, reserve it for the fix. Move video, files and gallery to 0.5.4–0.5.6. If taken, use the next free number. Never replace published tags or APKs.
 
 ## SDK and Android matrix
+
+MaxGram releases independently. Keep the SDK tag and Cargo.lock unchanged for UI, navigation and local state changes. If Rust already supports the operation, extend the bridge in max-android and rebuild Kotlin bindings and .so from one revision. A new MaxRust tag is needed only for a confirmed SDK gap or defect with no suitable existing tag.
+
+**Example release.** Android 0.3.1 can ship a new theme on SDK v0.3.0 if all required scenarios pass. Increment versionCode, build with --locked and test the screen, login, history and an in-place upgrade preserving the session. If a different tag is needed, check existing releases for a compatible one first.
 
 Versions are independent. Record Android version, versionCode, SDK tag and SHA, ABI, schema version, tested MAX and limitations for every release. Future rows define requirements.
 
 | Android | MaxRust and release conditions |
 |---|---|
 | 0.1.0–0.1.7 | Current v0.1.2, followed by integration tests |
-| 0.2.0 | Require exact 0.2.x tag per [SDK roadmap](https://github.com/MaxRust-Labs/max-rust/blob/main/ROADMAP.md) |
-| 0.3.0 | Block on loss, incomplete paging or storage failures |
+| 0.2.0 | MaxRust v0.2.0 · versionCode 3 |
+| 0.2.1 | MaxRust v0.2.1 · versionCode 4 · done |
+| 0.3.0 | MaxRust v0.3.0 · versionCode 9 · done (block on loss, incomplete paging or storage failures) |
 | 0.4.0–0.5.0 | Chats, formatting, reactions and lookup by ID via FFI |
 | 0.6.0–0.7.0 | Bounded memory for files, audio and video |
 | 0.8.0–0.9.0 | Search, profiles, groups and rights |
@@ -42,7 +47,7 @@ Versions are independent. Record Android version, versionCode, SDK tag and SHA, 
 | 0.12.0 | Media transport blocks live calls only |
 | 0.13.0–1.0.0 | Freeze compatible line and accept verified fixes |
 
-Opt into local dev overrides explicitly. Allow exact SHA in `integration/max-rust-<version>` and preview. RC and stable require a published tag, one revision for all crates, Cargo.lock and --locked. Exclude local paths and floating main. Even for a patch refresh the lock, rebuild .so and bindings and verify Rust, JVM, migrations, session and device behavior before merge. For minors also review API, models, events and schemas.
+Opt into local dev overrides explicitly. Allow exact SHA in `integration/max-rust-<version>` and preview. RC and stable require a published tag, one revision for all crates, Cargo.lock and --locked. Exclude local paths and floating main. When changing SDK versions, update its lock entry, rebuild .so and bindings and verify Rust, JVM, migrations, session and device behavior before merge. For minors also review API, models, events and schemas.
 
 ## Upgrades and experiments
 

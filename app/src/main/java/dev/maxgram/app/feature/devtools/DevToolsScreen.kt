@@ -62,6 +62,8 @@ import java.io.File
 fun DevToolsScreen(
     repository: MaxRepository,
     onBack: () -> Unit,
+    onOpenChatListFixture: () -> Unit = {},
+    onOpenChatFixture: () -> Unit = {},
 ) {
     val colors = LocalMaxColors.current
     val context = LocalContext.current
@@ -146,6 +148,43 @@ fun DevToolsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = colors.surfaceBar),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Синтетические витрины UI (0.2.1+)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.accent,
+                    )
+                    Text(
+                        text = "Автономные фикстуры без реальных переписок и токенов для проверки вёрстки 1:1 и снятия кадров.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.secondaryText,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onOpenChatListFixture,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Витрина списка (фикстура)", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenChatFixture,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Витрина чата (фикстура)", maxLines = 1)
+                        }
+                    }
+                }
+            }
+
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
