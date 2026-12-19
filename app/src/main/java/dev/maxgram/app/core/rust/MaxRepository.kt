@@ -42,6 +42,8 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
+internal val ALL_FOLDER_IDS = setOf("all.chat.folder", "all", "0")
+
 class MaxRepository(
     private val context: Context,
     private val preferences: AppPreferences,
@@ -296,7 +298,10 @@ class MaxRepository(
     init {
         initAndroidLogging()
         scope.launch {
-            preferences.settingsFlow.collect { newSettings ->
+            myUserId.collect { uid -> preferences.migrateArchive(uid) }
+        }
+        scope.launch {
+            preferences.accountSettings(myUserId).collect { newSettings ->
                 val prev = _settings.value
                 _settings.value = newSettings
                 val b = bridge
@@ -494,6 +499,48 @@ class MaxRepository(
         val b = bridge ?: return emptyList()
         val uid = _myUserId.value
         return b.listChats(filter, folderId).map { withGhostUnread(uid, it) }
+    }
+
+    suspend fun refreshServerFolders() = changeFolders("Не удалось обновить папки") {
+        it.refreshFolders()
+    }
+
+    suspend fun setPins(ids: Set<Long>, pinned: Boolean) =
+        changeFolders("MAX не подтвердил закрепления. Обновите список папок") {
+            val result = it.setChatPins(ids.toList(), pinned)
+            val all = result.firstOrNull { folder -> folder.id in ALL_FOLDER_IDS }
+            check(all != null && ids.all { id -> (id in all.favorites) == pinned })
+            result
+        }
+
+    private val muteMutex = Mutex()
+
+    suspend fun setMuted(ids: Set<Long>, muted: Boolean): Set<Long> {
+        val epoch = sessionEpoch
+        val uid = myUserId.value
+        val backend = bridge ?: return ids
+        return muteMutex.withLock {
+            val failed = ids.toMutableSet()
+            for (id in ids) {
+                if (epoch != sessionEpoch || uid != myUserId.value || uid == 0L) break
+                try {
+                    backend.setChatMuted(id, muted)
+                    if (epoch != sessionEpoch || uid != myUserId.value) break
+                    chatRepository.chatsById.value[id]?.let { chat ->
+                        chatRepository.applyChatUpdated(chat.copy(isMuted = muted))
+                    }
+                    failed.remove(id)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: FfiException) {
+                    // Preserve failed selections so the user can retry just those chats.
+                }
+            }
+            if (failed.isNotEmpty() && epoch == sessionEpoch && uid == myUserId.value) {
+                syncManager.reportFolderError("Не удалось изменить уведомления для чатов: ${failed.size}")
+            }
+            failed
+        }
     }
 
     suspend fun updateServerFolder(

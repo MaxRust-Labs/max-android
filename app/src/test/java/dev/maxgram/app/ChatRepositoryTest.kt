@@ -52,7 +52,7 @@ class ChatRepositoryTest {
         repository.setSnapshot(listOf(chat(1L)))
         repository.applyChatUpdated(chat(1L, unread = 7))
         val revision = repository.orderRevision.value
-        val folder = FolderDto("work", "Work", null, 1, listOf(1L), emptyList(), emptyList(), emptyList(), false)
+        val folder = FolderDto("work", "Work", null, 1, listOf(1L), emptyList(), emptyList(), emptyList(), false, emptyList())
         repository.applyFolders(listOf(folder))
         assertEquals(listOf(folder), repository.folders.value)
         assertEquals(7, repository.chats.value.single().unreadCount)
@@ -85,6 +85,7 @@ class ChatRepositoryTest {
                         filters = emptyList(),
                         options = emptyList(),
                         isHiddenForAllFolder = false,
+                        favorites = emptyList(),
                     ),
                 )
             }

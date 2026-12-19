@@ -55,6 +55,7 @@ pub struct MaxAndroidBridge {
     options: RwLock<ClientOptionsDto>,
     sqlite: RwLock<SqliteStore>,
     client: RwLock<Option<MaxClient>>,
+    mute_state: Arc<std::sync::Mutex<std::collections::BTreeMap<i64, i64>>>,
     forwarder: RwLock<Option<JoinHandle<()>>>,
 }
 
@@ -70,6 +71,7 @@ pub async fn create_bridge(options: ClientOptionsDto) -> Result<Arc<MaxAndroidBr
         options: RwLock::new(options),
         sqlite: RwLock::new(sqlite),
         client: RwLock::new(None),
+        mute_state: Default::default(),
         forwarder: RwLock::new(None),
     }))
 }
@@ -362,8 +364,7 @@ impl MaxAndroidBridge {
 
     pub async fn refresh_folders(&self) -> Result<Vec<FolderDto>, FfiError> {
         let client = self.require_client().await?;
-        let sync = client.cache().read().unwrap().folder_sync;
-        let _ = client.folders().list(sync).await?;
+        client.folders().list(0).await?;
         Ok(self.list_folders().await)
     }
 
@@ -463,6 +464,56 @@ impl MaxAndroidBridge {
         Ok(resp.folders.iter().map(|f| map_folder(&cache, f)).collect())
     }
 
+    pub async fn set_chat_muted(&self, chat_id: i64, muted: bool) -> Result<(), FfiError> {
+        let client = self.require_client().await?;
+        let until = if muted { -1 } else { 0 };
+        let reply: rmpv::Value = client
+            .raw_rpc(
+                Opcode::Config,
+                &crate::home::notification_change(chat_id, until),
+            )
+            .await?;
+        let confirmed = crate::home::mute_settings(&reply)
+            .get(&chat_id)
+            .copied()
+            .unwrap_or(until);
+        let active = self.client.read().await;
+        if active
+            .as_ref()
+            .is_none_or(|current| !Arc::ptr_eq(current.cache(), client.cache()))
+        {
+            return Err(FfiError::NotConnected {
+                detail: "Session changed".into(),
+            });
+        }
+        let mut state = self.mute_state.lock().unwrap();
+        state.insert(chat_id, confirmed);
+        if let Some(chat) = client.cache().write().unwrap().chats.get_mut(&chat_id) {
+            chat.options
+                .insert("dontDisturbUntil".into(), confirmed.into());
+        }
+        Ok(())
+    }
+
+    pub async fn set_chat_pins(
+        &self,
+        chat_ids: Vec<i64>,
+        pinned: bool,
+    ) -> Result<Vec<FolderDto>, FfiError> {
+        let client = self.require_client().await?;
+        let snapshot = client.folders().list(0).await?;
+        let folder = snapshot
+            .folders
+            .iter()
+            .find(|f| matches!(f.id.as_str(), "all.chat.folder" | "all" | "0"))
+            .ok_or_else(|| FfiError::Api {
+                detail: "Нет серверной папки «Все»".into(),
+            })?;
+        let request = crate::home::pin_change(folder, &chat_ids, pinned);
+        let _: rmpv::Value = client.raw_rpc(Opcode::FoldersUpdate, &request).await?;
+        self.refresh_folders().await
+    }
+
     pub async fn update_folder(
         &self,
         folder_id: String,
@@ -473,19 +524,28 @@ impl MaxAndroidBridge {
         emoji: Option<String>,
     ) -> Result<Vec<FolderDto>, FfiError> {
         let client = self.require_client().await?;
+        let existing = client
+            .cache()
+            .read()
+            .unwrap()
+            .folders
+            .iter()
+            .find(|f| f.id == folder_id)
+            .cloned()
+            .unwrap_or_default();
         let req = max_proto::payload::FoldersUpdateRequest {
             id: folder_id,
             title,
             include: include_chat_ids,
             exclude: exclude_chat_ids,
             filters,
-            options: Vec::new(),
-            favorites: Vec::new(),
+            options: existing.options,
+            favorites: existing.favorites,
             emoji,
             widgets: None,
         };
         let _ = client.folders().update(req).await?;
-        Ok(self.list_folders().await)
+        self.refresh_folders().await
     }
 
     pub async fn reorder_folders(
@@ -495,7 +555,7 @@ impl MaxAndroidBridge {
         let client = self.require_client().await?;
         let sync = client.cache().read().unwrap().folder_sync;
         let _ = client.folders().reorder(folder_ids, Some(sync)).await?;
-        Ok(self.list_folders().await)
+        self.refresh_folders().await
     }
 
     pub async fn delete_folders(
@@ -504,7 +564,7 @@ impl MaxAndroidBridge {
     ) -> Result<Vec<FolderDto>, FfiError> {
         let client = self.require_client().await?;
         let _ = client.folders().delete(folder_ids).await?;
-        Ok(self.list_folders().await)
+        self.refresh_folders().await
     }
 
     pub async fn get_messages_local(
@@ -618,7 +678,9 @@ impl MaxAndroidBridge {
             let cache = client.cache().read().unwrap();
             let mut ids = std::collections::HashSet::new();
             for m in &resp.messages {
-                if m.sender > 0 && m.sender != cache.my_id && !cache.contacts.contains_key(&m.sender)
+                if m.sender > 0
+                    && m.sender != cache.my_id
+                    && !cache.contacts.contains_key(&m.sender)
                 {
                     ids.insert(m.sender);
                 }
@@ -1178,6 +1240,8 @@ impl MaxAndroidBridge {
     }
 
     async fn install_client(&self, client: MaxClient, listener: Box<dyn MaxEventListener>) {
+        let mute_state = self.mute_state.clone();
+        mute_state.lock().unwrap().clear();
         let mut rx = client.subscribe();
         let client_for_loop = client.clone();
         let preserve = self.options.read().await.preserve_deleted_messages;
@@ -1193,7 +1257,18 @@ impl MaxAndroidBridge {
                                 state: state.into(),
                             });
                         }
-                        Update::LoggedIn(_) => {
+                        Update::LoggedIn(login) => {
+                            if let Some(config) = &login.config {
+                                let mut state = mute_state.lock().unwrap();
+                                *state = crate::home::mute_settings(config);
+                                let mut cache = client_for_loop.cache().write().unwrap();
+                                for (id, until) in state.iter() {
+                                    if let Some(chat) = cache.chats.get_mut(id) {
+                                        chat.options
+                                            .insert("dontDisturbUntil".into(), (*until).into());
+                                    }
+                                }
+                            }
                             let (uid, name) = {
                                 let cache = client_for_loop.cache().read().unwrap();
                                 let n = if !cache.my_name.is_empty() {
@@ -1245,8 +1320,7 @@ impl MaxAndroidBridge {
                                 if !resolved_ids.is_empty() {
                                     emit_chats_for_resolved_contacts(&c_bg, &l_bg, &resolved_ids);
                                 }
-                                let sync = c_bg.cache().read().unwrap().folder_sync;
-                                if let Ok(f_resp) = c_bg.folders().list(sync).await {
+                                if let Ok(f_resp) = c_bg.folders().list(0).await {
                                     if let Err(err) = s_bg
                                         .save_folders(
                                             f_resp.folder_sync,
@@ -1319,7 +1393,19 @@ impl MaxAndroidBridge {
                                 label,
                             });
                         }
-                        Update::ChatUpdated(chat) => {
+                        Update::ChatUpdated(mut chat) => {
+                            if let Some(until) = mute_state.lock().unwrap().get(&chat.id).copied() {
+                                chat.options.insert("dontDisturbUntil".into(), until.into());
+                                if let Some(row) = client_for_loop
+                                    .cache()
+                                    .write()
+                                    .unwrap()
+                                    .chats
+                                    .get_mut(&chat.id)
+                                {
+                                    row.options.insert("dontDisturbUntil".into(), until.into());
+                                }
+                            }
                             let chat_dto = {
                                 let cache = client_for_loop.cache().read().unwrap();
                                 map_chat(&cache, &chat, now_millis(), Instant::now())

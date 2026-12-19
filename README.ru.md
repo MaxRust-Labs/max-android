@@ -50,7 +50,7 @@ cargo install cargo-ndk --locked
 | [app](./app) | Android-приложение, интерфейс на Compose и JVM-тесты |
 | [rust/max-android-ffi](./rust/max-android-ffi) | Мост между Rust SDK и Kotlin через UniFFI |
 | [app/build.gradle.kts](./app/build.gradle.kts) | Сборка моста через `cargo-ndk`, генерация биндингов и упаковка нативной библиотеки |
-| [MaxRust SDK](https://github.com/MaxRust-Labs/max-rust) | Мобильный протокол и клиентский рантайм; сейчас закреплён на `v0.3.0` |
+| [MaxRust SDK](https://github.com/MaxRust-Labs/max-rust) | Мобильный протокол и клиентский рантайм; сейчас закреплён на `0.11.0 @ 2a4a90b` |
 
 ## Проверка без аккаунта MAX
 

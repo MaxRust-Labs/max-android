@@ -79,6 +79,8 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.mapSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -140,7 +142,6 @@ import dev.maxgram.app.ui.theme.LocalMaxColors
 import dev.maxgram.app.ui.theme.MaxDimens
 import dev.maxgram.app.ui.theme.MaxMotion
 import dev.maxgram.app.ui.theme.MaxTypographyTokens
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -155,6 +156,7 @@ fun ChatListScreen(
     onOpenChat: (Long) -> Unit,
     onOpenSearchHit: (FtsSearchHitDto) -> Unit,
     onOpenSettings: () -> Unit,
+    onCompose: () -> Unit,
     onOpenDevTools: () -> Unit,
     bottomContentPadding: Dp = 96.dp,
     externalBackdrop: GlassBackdropState? = LocalGlassBackdrop.current,
@@ -170,7 +172,7 @@ fun ChatListScreen(
 
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showCategoriesSheet by remember { mutableStateOf(false) }
-    var isRefreshing by remember { mutableStateOf(false) }
+    val savedChat = state.searchChats.firstOrNull { it.isSavedMessages } ?: state.savedChat
 
     // Per-tab collapsing search field & FAB visibility (matching DialogsActivity.java)
     val searchFieldHeightPx = remember(density) { with(density) { MaxDimens.searchFieldHeight.toPx() } }
@@ -182,7 +184,21 @@ fun ChatListScreen(
 
     val safePageCount = state.tabs.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { safePageCount })
-    val listStatesByTab = remember { mutableMapOf<String, LazyListState>() }
+    val listStatesByTab = rememberSaveable(
+        state.myUserId,
+        saver = mapSaver(
+            save = { states: MutableMap<String, LazyListState> ->
+                states.mapValues { (_, list) -> intArrayOf(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) }
+            },
+            restore = { saved ->
+                saved.mapValues { (_, value) ->
+                    val position = value as IntArray
+                    LazyListState(position[0], position[1])
+                }.toMutableMap()
+            },
+        ),
+    ) { mutableMapOf<String, LazyListState>() }
+    val archiveState = rememberSaveable(state.myUserId, saver = LazyListState.Saver) { LazyListState() }
 
     fun listStateFor(tabId: String): LazyListState =
         listStatesByTab.getOrPut(tabId) { LazyListState() }
@@ -320,18 +336,24 @@ fun ChatListScreen(
         viewModel.setShowArchive(false)
     }
 
-    val triggerArchiveWithUndo: (ChatDto, Boolean) -> Unit = { chat, archive ->
-        viewModel.setChatArchived(chat.id, archive)
+    fun archiveWithUndo(ids: Set<Long>, archive: Boolean, label: String) {
+        val account = state.myUserId
+        viewModel.archiveChats(ids, archive)
+        snackbarHostState.currentSnackbarData?.dismiss()
         scope.launch {
             val res = snackbarHostState.showSnackbar(
-                message = if (archive) "«${chat.title}» в архиве" else "«${chat.title}» возвращён из архива",
+                message = if (archive) "$label в архиве" else "$label вне архива",
                 actionLabel = "Отменить",
                 duration = SnackbarDuration.Short,
             )
-            if (res == SnackbarResult.ActionPerformed) {
-                viewModel.setChatArchived(chat.id, !archive)
+            if (res == SnackbarResult.ActionPerformed && account == viewModel.uiState.value.myUserId) {
+                viewModel.archiveChats(ids, !archive)
             }
         }
+    }
+
+    val triggerArchiveWithUndo: (ChatDto, Boolean) -> Unit = { chat, archive ->
+        archiveWithUndo(setOf(chat.id), archive, "«${chat.title}»")
     }
 
     Box(
@@ -347,7 +369,7 @@ fun ChatListScreen(
         ) {
             when {
                 state.searchActive -> {
-                    val baseMatches = state.chatsByTab["all"].orEmpty()
+                    val baseMatches = state.searchChats
                     val chatsMatches = remember(baseMatches, state.searchFilter) {
                         when (state.searchFilter) {
                             SearchFilter.MESSAGES -> emptyList()
@@ -370,7 +392,7 @@ fun ChatListScreen(
                         ),
                     ) {
                         // Recent chats horizontal strip when query is empty (TG search behavior)
-                        if (state.searchQuery.isBlank() && baseMatches.isNotEmpty()) {
+                        if (state.searchQuery.isBlank() && state.searchFilter == SearchFilter.ALL && baseMatches.isNotEmpty()) {
                             item(key = "recent_strip") {
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
@@ -409,7 +431,7 @@ fun ChatListScreen(
                             }
                         }
 
-                        if (chatsMatches.isNotEmpty() && state.searchQuery.isNotBlank()) {
+                        if (chatsMatches.isNotEmpty() && (state.searchQuery.isNotBlank() || state.searchFilter != SearchFilter.ALL)) {
                             item(key = "hdr_chats") {
                                 TelegramSectionHeader(title = "Чаты")
                             }
@@ -421,10 +443,12 @@ fun ChatListScreen(
                                 TelegramDialogRow(
                                     chat = chat,
                                     isPinned = state.pinnedChatIdSet.contains(chat.id),
-                                    isMuted = chat.isMuted || state.settings.localMutedChatIds.contains(chat.id),
+                                    isSelected = chat.id in state.selectedChatIds,
+                                    isMuted = chat.isMuted,
                                     onClick = {
                                         keyboard?.hide()
-                                        onOpenChat(chat.id)
+                                        if (state.selectedChatIds.isEmpty()) onOpenChat(chat.id)
+                                        else viewModel.toggleChatSelection(chat.id)
                                     },
                                     onRowLongClick = {
                                         keyboard?.hide()
@@ -478,6 +502,7 @@ fun ChatListScreen(
                         EmptyStateBox("Архив пуст")
                     } else {
                         LazyColumn(
+                            state = archiveState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
                                 top = listTopPadding,
@@ -491,7 +516,7 @@ fun ChatListScreen(
                             ) { chat ->
                                 val isPinned = state.pinnedChatIdSet.contains(chat.id)
                                 val isSelected = state.selectedChatIds.contains(chat.id)
-                                val isMuted = chat.isMuted || state.settings.localMutedChatIds.contains(chat.id)
+                                val isMuted = chat.isMuted
                                 SwipeableDialogRow(
                                     isPinned = isPinned,
                                     isArchived = true,
@@ -534,27 +559,21 @@ fun ChatListScreen(
 
                 else -> {
                     PullToRefreshBox(
-                        isRefreshing = isRefreshing,
-                        onRefresh = {
-                            isRefreshing = true
-                            viewModel.refreshChats()
-                            scope.launch {
-                                delay(700)
-                                isRefreshing = false
-                            }
-                        },
+                        isRefreshing = state.refreshing,
+                        onRefresh = viewModel::refreshChats,
                         modifier = Modifier
                             .fillMaxSize()
                             .nestedScroll(nestedScrollConnection),
                     ) {
                         HorizontalPager(
                             state = pagerState,
+                            key = { index -> state.tabs.getOrNull(index)?.id ?: "all" },
                             beyondViewportPageCount = 0,
                             modifier = Modifier.fillMaxSize(),
                         ) { page ->
                             val tab = state.tabs.getOrNull(page)
                             val chats = tab?.let { state.chatsByTab[it.id] }.orEmpty()
-                            val showArchiveEntry = page == 0 && state.archivedChats.isNotEmpty()
+                            val showArchiveEntry = tab?.id in dev.maxgram.app.core.rust.ALL_FOLDER_IDS && state.archivedChats.isNotEmpty()
                             val pageListState = remember(tab?.id ?: "page_$page") {
                                 listStateFor(tab?.id ?: "page_$page")
                             }
@@ -622,7 +641,7 @@ fun ChatListScreen(
                                     ) { chat ->
                                         val isPinned = state.pinnedChatIdSet.contains(chat.id)
                                         val isSelected = state.selectedChatIds.contains(chat.id)
-                                        val isMuted = chat.isMuted || state.settings.localMutedChatIds.contains(chat.id)
+                                        val isMuted = chat.isMuted
                                         SwipeableDialogRow(
                                             isPinned = isPinned,
                                             isArchived = false,
@@ -739,7 +758,12 @@ fun ChatListScreen(
                                 tint = colors.primaryText,
                             )
                         }
-                        IconButton(onClick = viewModel::archiveSelected) {
+                        IconButton(onClick = {
+                            val ids = state.selectedChatIds
+                            val archive = !state.showArchive
+                            val changed = if (archive) ids - state.settings.archivedChatIds else ids
+                            archiveWithUndo(changed, archive, "Чатов: ${changed.size}")
+                        }) {
                             Icon(
                                 imageVector = if (state.showArchive) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
                                 contentDescription = if (state.showArchive) "Из архива" else "В архив",
@@ -887,14 +911,14 @@ fun ChatListScreen(
                                 onDismissRequest = { showOverflowMenu = false },
                                 containerColor = colors.surfaceBar,
                             ) {
-                                DropdownMenuItem(
+                                if (savedChat != null) DropdownMenuItem(
                                     leadingIcon = {
                                         Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = colors.accent)
                                     },
                                     text = { Text("Избранное", color = colors.primaryText) },
                                     onClick = {
                                         showOverflowMenu = false
-                                        onOpenChat(0L)
+                                        onOpenChat(savedChat.id)
                                     },
                                 )
                                 DropdownMenuItem(
@@ -1092,56 +1116,11 @@ fun ChatListScreen(
                 .padding(bottom = bottomContentPadding + navBarBottom),
         )
 
-        // LAYER 3: Dual Telegram 13.4.6 Floating Action Buttons (48 dp glass camera sub-FAB + 48 dp blue compose '+' FAB)
+        // Show only actions backed by an available route.
         if (fabProgress > 0.01f) {
             val baseBottomPadding = MaxDimens.mainTabsTotalHeight + MaxDimens.fabBottomMargin + navBarBottom
             val mainTranslateY = with(density) { 40.dp.toPx() * (1f - fabProgress) }
-            val subTranslateY = with(density) { 64.dp.toPx() * (1f - fabProgress) }
             val fabScale = 0.4f + 0.6f * fabProgress
-
-            // Secondary circular glass camera FAB (52 dp above main FAB)
-            LiquidGlassSurface(
-                shape = CircleShape,
-                surfaceColor = colors.fabSubSurface,
-                borderTopColor = colors.glassPanelBorderTop,
-                borderBottomColor = colors.glassPanelBorderBottom,
-                shadowColor = colors.glassPanelShadow,
-                cornerRadius = MaxDimens.fabSize / 2,
-                shadowElevation = 2.67.dp,
-                strokeWidth = MaxDimens.glassStrokeWidth,
-                blurRadius = 10.dp,
-                backdrop = localBackdrop, // uses shared 0.25x downsampled blurLayer (near-zero GPU cost!)
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = MaxDimens.fabEndMargin, bottom = baseBottomPadding + MaxDimens.fabSubOffset)
-                    .size(MaxDimens.fabSize)
-                    .graphicsLayer {
-                        alpha = fabProgress
-                        scaleX = fabScale
-                        scaleY = fabScale
-                        translationY = subTranslateY
-                    }
-                    .clickable(
-                        role = Role.Button,
-                        onClick = {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    message = "Истории пока не поддерживаются MAX",
-                                    duration = SnackbarDuration.Short,
-                                )
-                            }
-                        },
-                    ),
-            ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = MaxIcons.CameraOutline,
-                        contentDescription = "Истории",
-                        tint = colors.primaryText,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
 
             // Primary circular blue compose '+' FAB (48 dp)
             Box(
@@ -1165,7 +1144,7 @@ fun ChatListScreen(
                     .background(colors.fabPrimary)
                     .clickable(
                         role = Role.Button,
-                        onClick = { onOpenChat(0L) },
+                        onClick = onCompose,
                     )
                     .semantics { contentDescription = "Новое сообщение" },
                 contentAlignment = Alignment.Center,
@@ -1190,7 +1169,7 @@ fun ChatListScreen(
 
     state.previewChat?.let { previewChat ->
         val isPinned = state.pinnedChatIdSet.contains(previewChat.id)
-        val isMuted = previewChat.isMuted || state.settings.localMutedChatIds.contains(previewChat.id)
+        val isMuted = previewChat.isMuted
         val isArchived = state.settings.archivedChatIds.contains(previewChat.id)
         ChatHoldPreviewOverlay(
             chat = previewChat,
@@ -1212,7 +1191,7 @@ fun ChatListScreen(
                 viewModel.dismissHoldPreview()
             },
             onToggleMute = {
-                viewModel.toggleLocalMuteChat(previewChat.id)
+                viewModel.toggleMuteChat(previewChat.id)
                 viewModel.dismissHoldPreview()
             },
             onMarkRead = {

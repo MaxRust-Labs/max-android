@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -191,9 +192,13 @@ private fun MaxGramRootNav(
             // Collect only narrow chrome slice so search/draft/preview/ping updates never recompose root nav.
             val chromeState by vm.rootChromeState.collectAsStateWithLifecycle()
             val stateHolder = rememberSaveableStateHolder()
-            var selectedTab by remember { mutableStateOf(RootTab.CHATS) }
+            var selectedTab by rememberSaveable(chromeState.myUserId) { mutableStateOf(RootTab.CHATS) }
             var activeChat by remember { mutableStateOf<ChatDestination?>(null) }
             var lastOpenAtMs by remember { mutableLongStateOf(0L) }
+
+            androidx.activity.compose.BackHandler(activeChat == null && selectedTab != RootTab.CHATS) {
+                selectedTab = RootTab.CHATS
+            }
 
             fun openChatGuarded(dest: ChatDestination) {
                 val now = android.os.SystemClock.elapsedRealtime()
@@ -221,7 +226,7 @@ private fun MaxGramRootNav(
                     onRequestClose = { activeChat = null },
                     rootContent = {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            stateHolder.SaveableStateProvider(selectedTab.name) {
+                            stateHolder.SaveableStateProvider("${chromeState.myUserId}:${selectedTab.name}") {
                                 when (selectedTab) {
                                     RootTab.CHATS -> ChatListScreen(
                                         viewModel = vm,
@@ -236,6 +241,7 @@ private fun MaxGramRootNav(
                                             )
                                         },
                                         onOpenSettings = { selectedTab = RootTab.SETTINGS },
+                                        onCompose = { selectedTab = RootTab.CONTACTS },
                                         onOpenDevTools = { selectedTab = RootTab.DEVTOOLS },
                                         bottomContentPadding = MaxDimens.mainTabsTotalHeight + 16.dp,
                                         externalBackdrop = glassBackdrop,
@@ -245,7 +251,8 @@ private fun MaxGramRootNav(
                                         val colors = LocalMaxColors.current
                                         val allChats by app.repository.chats.collectAsStateWithLifecycle()
                                         val dialogs = remember(allChats) {
-                                            allChats.filter { it.chatType == "DIALOG" && !it.isSavedMessages }
+                                            allChats.filter { it.chatType == "DIALOG" && !it.isSavedMessages && !it.isService }
+                                                .sortedBy { it.title.lowercase() }
                                         }
                                         Column(
                                             modifier = Modifier
@@ -270,6 +277,11 @@ private fun MaxGramRootNav(
                                                 modifier = Modifier.fillMaxSize(),
                                                 contentPadding = PaddingValues(bottom = MaxDimens.mainTabsTotalHeight + 24.dp),
                                             ) {
+                                                if (dialogs.isEmpty()) {
+                                                    item {
+                                                        Text("Пока нет личных диалогов", Modifier.padding(16.dp), color = colors.secondaryText)
+                                                    }
+                                                }
                                                 items(dialogs, key = { it.id }) { contact ->
                                                     Row(
                                                         modifier = Modifier

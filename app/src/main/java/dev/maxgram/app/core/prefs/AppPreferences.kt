@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import dev.maxgram.app.core.stealth.GhostModeConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "maxgram_prefs")
 
@@ -89,7 +90,24 @@ class AppPreferences(private val context: Context) {
         val HAS_SEEN_INTRO = booleanPreferencesKey("has_seen_intro")
     }
 
-    val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+    val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { decodeSettings(it, 0L) }
+
+    fun accountSettings(userIds: Flow<Long>): Flow<AppSettings> =
+        combine(context.dataStore.data, userIds) { prefs, uid -> decodeSettings(prefs, uid) }
+
+    private fun archiveKey(uid: Long) = stringPreferencesKey("archive_account_$uid")
+
+    suspend fun migrateArchive(uid: Long) {
+        if (uid == 0L) return
+        context.dataStore.edit { prefs ->
+            val previous = prefs[Keys.ARCHIVED_CHATS] ?: return@edit
+            val key = archiveKey(uid)
+            prefs[key] = encodeLongList(decodeLongList(prefs[key].orEmpty()) + decodeLongList(previous))
+            prefs.remove(Keys.ARCHIVED_CHATS)
+        }
+    }
+
+    private fun decodeSettings(prefs: Preferences, uid: Long): AppSettings {
         val perChatRaw = prefs[Keys.GHOST_PER_CHAT].orEmpty()
         val perChat = perChatRaw
             .split(",")
@@ -105,7 +123,7 @@ class AppPreferences(private val context: Context) {
             }
             .toMap()
 
-        AppSettings(
+        return AppSettings(
             theme = ThemePreset.fromId(prefs[Keys.THEME]),
             ghost = GhostModeConfig(
                 globalEnabled = prefs[Keys.GHOST_GLOBAL] ?: false,
@@ -122,7 +140,7 @@ class AppPreferences(private val context: Context) {
             quickReactionEmoji = prefs[Keys.QUICK_REACTION] ?: "❤️",
             customTabs = decodeCustomTabs(prefs[Keys.CUSTOM_TABS].orEmpty()),
             pinnedChatIds = decodeLongList(prefs[Keys.PINNED_CHATS].orEmpty()),
-            archivedChatIds = decodeLongList(prefs[Keys.ARCHIVED_CHATS].orEmpty()).toSet(),
+            archivedChatIds = decodeLongList(prefs[archiveKey(uid)].orEmpty()).toSet(),
             localMutedChatIds = decodeLongList(prefs[Keys.LOCAL_MUTED_CHATS].orEmpty()).toSet(),
             dialogThreeLines = prefs[Keys.DIALOG_THREE_LINES] ?: false,
             archiveHiddenInList = prefs[Keys.ARCHIVE_HIDDEN_IN_LIST] ?: false,
@@ -136,32 +154,6 @@ class AppPreferences(private val context: Context) {
     private fun encodeLongList(ids: Iterable<Long>): String =
         ids.distinct().joinToString(",")
 
-    suspend fun togglePinnedChat(chatId: Long) {
-        context.dataStore.edit { prefs ->
-            val current = decodeLongList(prefs[Keys.PINNED_CHATS].orEmpty()).toMutableList()
-            if (!current.remove(chatId)) {
-                current.add(0, chatId)
-            }
-            prefs[Keys.PINNED_CHATS] = encodeLongList(current)
-        }
-    }
-
-    suspend fun setChatsPinned(chatIds: Collection<Long>, pinned: Boolean) {
-        context.dataStore.edit { prefs ->
-            val current = decodeLongList(prefs[Keys.PINNED_CHATS].orEmpty()).toMutableList()
-            if (pinned) {
-                chatIds.forEach { id -> if (!current.contains(id)) current.add(0, id) }
-            } else {
-                current.removeAll(chatIds.toSet())
-            }
-            prefs[Keys.PINNED_CHATS] = encodeLongList(current)
-        }
-    }
-
-    suspend fun setChatArchived(chatId: Long, archived: Boolean) {
-        setChatsArchived(listOf(chatId), archived)
-    }
-
     suspend fun setDialogThreeLines(enabled: Boolean) {
         context.dataStore.edit { prefs -> prefs[Keys.DIALOG_THREE_LINES] = enabled }
     }
@@ -170,27 +162,13 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit { prefs -> prefs[Keys.ARCHIVE_HIDDEN_IN_LIST] = hidden }
     }
 
-    suspend fun setChatsArchived(chatIds: Collection<Long>, archived: Boolean) {
+    suspend fun setChatsArchived(uid: Long, chatIds: Collection<Long>, archived: Boolean) {
+        require(uid != 0L)
+        val key = archiveKey(uid)
         context.dataStore.edit { prefs ->
-            val current = decodeLongList(prefs[Keys.ARCHIVED_CHATS].orEmpty()).toMutableSet()
+            val current = decodeLongList(prefs[key].orEmpty()).toMutableSet()
             if (archived) current.addAll(chatIds) else current.removeAll(chatIds.toSet())
-            prefs[Keys.ARCHIVED_CHATS] = encodeLongList(current)
-        }
-    }
-
-    suspend fun toggleLocalMute(chatId: Long) {
-        context.dataStore.edit { prefs ->
-            val current = decodeLongList(prefs[Keys.LOCAL_MUTED_CHATS].orEmpty()).toMutableSet()
-            if (!current.remove(chatId)) current.add(chatId)
-            prefs[Keys.LOCAL_MUTED_CHATS] = encodeLongList(current)
-        }
-    }
-
-    suspend fun setChatsLocalMuted(chatIds: Collection<Long>, muted: Boolean) {
-        context.dataStore.edit { prefs ->
-            val current = decodeLongList(prefs[Keys.LOCAL_MUTED_CHATS].orEmpty()).toMutableSet()
-            if (muted) current.addAll(chatIds) else current.removeAll(chatIds.toSet())
-            prefs[Keys.LOCAL_MUTED_CHATS] = encodeLongList(current)
+            prefs[key] = encodeLongList(current)
         }
     }
 

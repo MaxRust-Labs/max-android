@@ -1,6 +1,7 @@
 package dev.maxgram.app.feature.chatlist
 
 import dev.maxgram.app.core.prefs.CustomChatTab
+import dev.maxgram.app.core.rust.ALL_FOLDER_IDS
 import dev.maxgram.app.core.rust.uniffi.ChatDto
 import dev.maxgram.app.core.rust.uniffi.FolderDto
 
@@ -14,11 +15,7 @@ private const val FILTER_MUTED = 7
 private const val FILTER_NOT_MUTED = 11
 
 internal fun chatMatchesServerFolder(chat: ChatDto, folder: FolderDto): Boolean {
-    if (folder.id == "all" ||
-        folder.id == "0" ||
-        folder.id == "all.chat.folder" ||
-        folder.title.trim().equals("Все", ignoreCase = true)
-    ) {
+    if (folder.id in ALL_FOLDER_IDS) {
         return !folder.excludeIds.contains(chat.id)
     }
     if (folder.excludeIds.contains(chat.id)) return false

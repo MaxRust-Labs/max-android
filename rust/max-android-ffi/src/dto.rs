@@ -186,6 +186,7 @@ pub struct FolderDto {
     pub filters: Vec<i32>,
     pub options: Vec<i32>,
     pub is_hidden_for_all_folder: bool,
+    pub favorites: Vec<i64>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -634,19 +635,12 @@ pub fn map_raw_message(cache: &ClientCache, chat_id: i64, msg: &Message) -> Mess
 }
 
 pub fn is_chat_muted(chat: &Chat) -> bool {
-    if let Some(val) = chat.options.get("dontDisturbUntil") {
-        if let Some(ts) = val.as_i64() {
-            if ts > 0 || ts == -1 {
-                return true;
-            }
-        }
-        if let Some(s) = val.as_str() {
-            if let Ok(ts) = s.parse::<i64>() {
-                if ts > 0 || ts == -1 {
-                    return true;
-                }
-            }
-        }
+    if let Some(until) = chat
+        .options
+        .get("dontDisturbUntil")
+        .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+    {
+        return until < 0 || until > now_millis();
     }
     chat.options
         .get("muted")
@@ -697,8 +691,8 @@ pub fn map_chat(cache: &ClientCache, chat: &Chat, now_ms: i64, now_inst: Instant
 
     let partner_contact = partner_id.and_then(|pid| cache.contacts.get(&pid));
     let is_bot = partner_contact.map(|c| c.is_bot()).unwrap_or(false);
-    let is_official = chat.is_service_chat()
-        || partner_contact.map(|c| c.is_official()).unwrap_or(false);
+    let is_official =
+        chat.is_service_chat() || partner_contact.map(|c| c.is_official()).unwrap_or(false);
 
     let first_attach = last_msg.and_then(|m| m.attaches.first());
     let last_message_attach_type = first_attach.map(|a| a.attach_type.clone());
@@ -821,6 +815,7 @@ pub fn map_folder(cache: &ClientCache, folder: &Folder) -> FolderDto {
         filters: folder.filters.clone(),
         options: folder.options.clone(),
         is_hidden_for_all_folder: folder.is_hidden_for_all_folder,
+        favorites: folder.favorites.clone(),
     }
 }
 

@@ -48,9 +48,9 @@ class ChatListTabsTest {
             chat(3L, "CHANNEL", unread = 1),
         )
         val serverFolders = listOf(
-            FolderDto("all.chat.folder", "Все", null, 2, emptyList(), emptyList(), emptyList(), emptyList(), false),
-            FolderDto("new", "Новые", null, 2, emptyList(), emptyList(), listOf(0), emptyList(), false),
-            FolderDto("chan", "Каналы", null, 1, emptyList(), emptyList(), listOf(2), emptyList(), false),
+            FolderDto("all.chat.folder", "Все", null, 2, emptyList(), emptyList(), emptyList(), emptyList(), false, emptyList()),
+            FolderDto("new", "Новые", null, 2, emptyList(), emptyList(), listOf(0), emptyList(), false, emptyList()),
+            FolderDto("chan", "Каналы", null, 1, emptyList(), emptyList(), listOf(2), emptyList(), false, emptyList()),
         )
 
         val (tabs, lists) = ChatListViewModel.computeTabsAndLists(chats, serverFolders, emptyList())
@@ -68,7 +68,7 @@ class ChatListTabsTest {
             chat(3L, "DIALOG", unread = 0),
         )
         val serverFolders = listOf(
-            FolderDto("all", "Все", null, 1, emptyList(), emptyList(), emptyList(), emptyList(), false),
+            FolderDto("all", "Все", null, 1, emptyList(), emptyList(), emptyList(), emptyList(), false, emptyList()),
         )
         val custom = listOf(
             CustomChatTab("bots", "Боты", chatTypes = setOf("BOT")),

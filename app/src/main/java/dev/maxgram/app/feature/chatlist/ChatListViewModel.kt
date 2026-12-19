@@ -7,19 +7,22 @@ import dev.maxgram.app.core.prefs.AppPreferences
 import dev.maxgram.app.core.prefs.AppSettings
 import dev.maxgram.app.core.prefs.CustomChatTab
 import dev.maxgram.app.core.prefs.ThemePreset
+import dev.maxgram.app.core.rust.ALL_FOLDER_IDS
 import dev.maxgram.app.core.rust.MaxRepository
 import dev.maxgram.app.core.rust.uniffi.ChatDto
 import dev.maxgram.app.core.rust.uniffi.ConnectionStateDto
 import dev.maxgram.app.core.rust.uniffi.FolderDto
 import dev.maxgram.app.core.rust.uniffi.FtsSearchHitDto
 import dev.maxgram.app.core.rust.uniffi.MessageDto
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -57,6 +60,9 @@ data class ChatListUiState(
     val selectedChatIds: Set<Long> = emptySet(),
     val searchActive: Boolean = false,
     val searchQuery: String = "",
+    val searchChats: List<ChatDto> = emptyList(),
+    val savedChat: ChatDto? = null,
+    val refreshing: Boolean = false,
     val searchFilter: SearchFilter = SearchFilter.ALL,
     val ftsHits: List<FtsSearchHitDto> = emptyList(),
     val previewChat: ChatDto? = null,
@@ -119,7 +125,7 @@ class ChatListViewModel(
         viewModelScope.launch {
             _uiState.map { s ->
                 RootTabsChromeState(
-                    unreadTotal = s.tabs.firstOrNull()?.badgeCount ?: 0,
+                    unreadTotal = s.tabs.firstOrNull { it.id in ALL_FOLDER_IDS }?.badgeCount ?: 0,
                     searchActive = s.searchActive,
                     hasSelection = s.selectedChatIds.isNotEmpty(),
                     hasPreview = s.previewChat != null,
@@ -135,7 +141,7 @@ class ChatListViewModel(
 
     init {
         val tabSettingsFlow = repository.settings
-            .map { TabSettingsKey(it.archivedChatIds, it.pinnedChatIds, it.customTabs, it.localMutedChatIds) }
+            .map { TabSettingsKey(it.archivedChatIds, it.customTabs) }
             .distinctUntilChanged()
 
         // Unfiltered tab computation happens completely in-memory on Dispatchers.Default (0 FFI calls).
@@ -145,65 +151,66 @@ class ChatListViewModel(
                 repository.folders,
                 tabSettingsFlow,
             ) { allChats, folders, ts ->
+                val pins = folders.firstOrNull { it.id in ALL_FOLDER_IDS }?.favorites.orEmpty()
                 val activeChats = sortChatsWithPins(
                     allChats.filterNot { ts.archivedChatIds.contains(it.id) },
-                    ts.pinnedChatIds,
+                    pins,
                 )
                 val archived = sortChatsWithPins(
                     allChats.filter { ts.archivedChatIds.contains(it.id) },
-                    ts.pinnedChatIds,
+                    pins,
                 )
                 Triple(
-                    computeTabsAndLists(activeChats, folders, ts.customTabs, ts.localMutedChatIds),
+                    computeTabsAndLists(activeChats, folders, ts.customTabs),
                     archived,
-                    ts.pinnedChatIds.toSet(),
+                    pins.toSet(),
                 )
             }
                 .flowOn(Dispatchers.Default)
                 .collect { (tabsAndMap, archived, pinnedSet) ->
                     _tabs.value = tabsAndMap.first
                     _archivedChats.value = archived
-                    _uiState.update { it.copy(pinnedChatIdSet = pinnedSet) }
-                    if (_searchQuery.value.isBlank()) {
-                        _chatsByTab.value = tabsAndMap.second
-                    }
+                    val saved = repository.chats.value.firstOrNull { it.isSavedMessages }
+                    _uiState.update { it.copy(pinnedChatIdSet = pinnedSet, savedChat = saved) }
+                    _chatsByTab.value = tabsAndMap.second
+                    val validIds = repository.chats.value.mapTo(hashSetOf()) { it.id }
+                    _selectedChatIds.update { it.intersect(validIds) }
                 }
         }
 
-        // Only hit FFI / FTS5 when the user actually types a search query, debounced by 150 ms.
         viewModelScope.launch {
-            _searchQuery
-                .debounce(150L)
-                .distinctUntilChanged()
-                .collect { rawQuery ->
-                    val q = rawQuery.trim()
-                    if (q.isEmpty()) {
-                        val settings = repository.settings.value
-                        val activeChats = sortChatsWithPins(
-                            repository.chats.value.filterNot { settings.archivedChatIds.contains(it.id) },
-                            settings.pinnedChatIds,
-                        )
-                        val (tabs, map) = computeTabsAndLists(
-                            activeChats,
-                            repository.folders.value,
-                            settings.customTabs,
-                            settings.localMutedChatIds,
-                        )
-                        _tabs.value = tabs
-                        _chatsByTab.value = map
-                        _ftsHits.value = emptyList()
-                    } else {
-                        val matched = runCatching {
-                            repository.filteredChats(q, null)
-                        }.getOrDefault(emptyList())
-                        _chatsByTab.value = mapOf("all" to matched)
-                        _ftsHits.value = if (q.length >= 2) {
-                            runCatching {
-                                repository.searchLocalFts(q, chatId = null, limit = 25)
-                            }.getOrDefault(emptyList())
-                        } else {
-                            emptyList()
+            repository.myUserId.collect {
+                clearSelection()
+                dismissHoldPreview()
+                setSearchActive(false)
+                setShowArchive(false)
+            }
+        }
+
+        // Local title matching remains usable without the network or a populated FTS index.
+        viewModelScope.launch {
+            combine(repository.chats, _searchQuery, _searchActive) { chats, query, active ->
+                if (active) searchChats(chats, query) else emptyList()
+            }.flowOn(Dispatchers.Default).collect { matches ->
+                _uiState.update { it.copy(searchChats = matches) }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(_searchQuery, repository.myUserId) { query, uid -> query.trim() to uid }
+                .collectLatest { (query, uid) ->
+                    _ftsHits.value = emptyList()
+                    if (uid == 0L || query.length < 2) return@collectLatest
+                    delay(150L)
+                    try {
+                        val hits = repository.searchLocalFts(query, chatId = null, limit = 25)
+                        if (query == _searchQuery.value.trim() && uid == repository.myUserId.value) {
+                            _ftsHits.value = hits
                         }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: dev.maxgram.app.core.rust.uniffi.FfiException) {
+                        _ftsHits.value = emptyList()
                     }
                 }
         }
@@ -364,46 +371,40 @@ class ChatListViewModel(
     }
 
     fun togglePinChat(chatId: Long) {
-        viewModelScope.launch { preferences.togglePinnedChat(chatId) }
+        val pin = chatId !in uiState.value.pinnedChatIdSet
+        viewModelScope.launch { repository.setPins(setOf(chatId), pin) }
     }
 
-    fun setChatArchived(chatId: Long, archived: Boolean) {
-        viewModelScope.launch { preferences.setChatArchived(chatId, archived) }
+    fun archiveChats(ids: Set<Long>, archived: Boolean) {
+        val uid = repository.myUserId.value
+        if (uid == 0L || ids.isEmpty()) return
+        viewModelScope.launch {
+            preferences.setChatsArchived(uid, ids, archived)
+            _selectedChatIds.update { it - ids }
+        }
     }
 
-    fun toggleLocalMuteChat(chatId: Long) {
-        viewModelScope.launch { preferences.toggleLocalMute(chatId) }
+    fun toggleMuteChat(chatId: Long) {
+        val chat = repository.chats.value.firstOrNull { it.id == chatId } ?: return
+        viewModelScope.launch { repository.setMuted(setOf(chatId), !chat.isMuted) }
     }
 
     fun pinSelected() {
         val ids = _selectedChatIds.value
         if (ids.isEmpty()) return
-        val pinned = repository.settings.value.pinnedChatIds.toSet()
-        val shouldPin = ids.any { !pinned.contains(it) }
+        val shouldPin = ids.any { it !in uiState.value.pinnedChatIdSet }
         viewModelScope.launch {
-            preferences.setChatsPinned(ids, shouldPin)
-            clearSelection()
+            if (repository.setPins(ids, shouldPin).isSuccess) _selectedChatIds.update { it - ids }
         }
     }
 
     fun muteSelected() {
         val ids = _selectedChatIds.value
         if (ids.isEmpty()) return
-        val muted = repository.settings.value.localMutedChatIds
-        val shouldMute = ids.any { !muted.contains(it) }
+        val shouldMute = repository.chats.value.any { it.id in ids && !it.isMuted }
         viewModelScope.launch {
-            preferences.setChatsLocalMuted(ids, shouldMute)
-            clearSelection()
-        }
-    }
-
-    fun archiveSelected() {
-        val ids = _selectedChatIds.value
-        if (ids.isEmpty()) return
-        val archiveTarget = !_showArchive.value
-        viewModelScope.launch {
-            preferences.setChatsArchived(ids, archiveTarget)
-            clearSelection()
+            val failed = repository.setMuted(ids, shouldMute)
+            _selectedChatIds.update { it - (ids - failed) }
         }
     }
 
@@ -523,9 +524,16 @@ class ChatListViewModel(
     }
 
     fun refreshChats() {
+        if (_uiState.value.refreshing) return
+        _uiState.update { it.copy(refreshing = true) }
         viewModelScope.launch {
-            repository.refreshChatsAndFolders()
-            repository.measurePing()
+            try {
+                repository.refreshChatsAndFolders()
+                repository.refreshServerFolders()
+                repository.measurePing()
+            } finally {
+                _uiState.update { it.copy(refreshing = false) }
+            }
         }
     }
 
@@ -547,9 +555,7 @@ class ChatListViewModel(
 
     private data class TabSettingsKey(
         val archivedChatIds: Set<Long>,
-        val pinnedChatIds: List<Long>,
         val customTabs: List<CustomChatTab>,
-        val localMutedChatIds: Set<Long>,
     )
 
     private data class HeaderBundle(
@@ -577,6 +583,17 @@ class ChatListViewModel(
     )
 
     companion object {
+        internal fun searchChats(chats: List<ChatDto>, raw: String): List<ChatDto> {
+            val words = raw.trim().split(Regex("\\s+")).filter(String::isNotBlank)
+            if (words.isEmpty()) return chats
+            return chats.filter { chat ->
+                words.all { word ->
+                    chat.title.contains(word, ignoreCase = true) ||
+                        chat.subtitle.orEmpty().contains(word, ignoreCase = true)
+                }
+            }
+        }
+
         internal fun sortChatsWithPins(chats: List<ChatDto>, pinnedIds: List<Long>): List<ChatDto> {
             if (pinnedIds.isEmpty()) return chats
             val pinOrder = pinnedIds.withIndex().associate { it.value to it.index }
@@ -615,7 +632,7 @@ class ChatListViewModel(
             }
 
             val hasAllFolder = folders.any {
-                it.id == "all" || it.id == "0" || it.title.trim().equals("Все", ignoreCase = true)
+                it.id in ALL_FOLDER_IDS
             }
             if (folders.isEmpty() || !hasAllFolder) {
                 val (badge, allMuted) = countBadges(allChats)
@@ -625,7 +642,7 @@ class ChatListViewModel(
 
             for (folder in folders) {
                 val prefix = folder.emoji?.takeIf { it.isNotBlank() }?.let { "$it " } ?: ""
-                val matched = allChats.filter { chatMatchesServerFolder(it, folder) }
+                val matched = sortChatsWithPins(allChats.filter { chatMatchesServerFolder(it, folder) }, folder.favorites)
                 val (badge, allMuted) = countBadges(matched)
                 tabs.add(
                     ChatTabItem(

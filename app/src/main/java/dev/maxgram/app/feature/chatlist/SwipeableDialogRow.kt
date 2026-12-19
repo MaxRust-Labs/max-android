@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -62,6 +63,8 @@ fun SwipeableDialogRow(
     val offsetX = remember { Animatable(0f) }
     val thresholdPx = remember(density) { with(density) { 72.dp.toPx() } }
     val maxDragPx = remember(density) { with(density) { 128.dp.toPx() } }
+
+    LaunchedEffect(enabled, isPinned, isArchived) { offsetX.snapTo(0f) }
 
     val pinBg = colors.swipePinBg
     val pinBgSoft = remember(pinBg) { pinBg.copy(alpha = 0.72f) }
@@ -171,7 +174,7 @@ fun SwipeableDialogRow(
                             }
                         },
                         onDragEnd = {
-                            val finalX = offsetX.value
+                            val finalX = rawDrag
                             scope.launch {
                                 offsetX.animateTo(0f, tween(180, easing = MaxMotion.EaseOutQuintEasing))
                             }

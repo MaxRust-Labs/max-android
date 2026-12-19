@@ -1,5 +1,6 @@
 pub mod bridge;
 pub mod dto;
+mod home;
 
 uniffi::setup_scaffolding!();
 
