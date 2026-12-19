@@ -360,8 +360,13 @@ impl IntegrityInfoDto {
 
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum UpdateEventDto {
-    ConnectionChanged { state: ConnectionStateDto },
-    LoggedIn { user_id: i64, display_name: String },
+    ConnectionChanged {
+        state: ConnectionStateDto,
+    },
+    LoggedIn {
+        user_id: i64,
+        display_name: String,
+    },
     ProfileUpdated {
         user_id: i64,
         display_name: String,
@@ -372,7 +377,10 @@ pub enum UpdateEventDto {
         message: MessageDto,
         is_silent: bool,
     },
-    MessageEdited { chat_id: i64, message: MessageDto },
+    MessageEdited {
+        chat_id: i64,
+        message: MessageDto,
+    },
     MessagesDeleted {
         chat_id: i64,
         message_ids: Vec<i64>,
@@ -384,7 +392,9 @@ pub enum UpdateEventDto {
         user_id: i64,
         label: Option<String>,
     },
-    ChatUpdated { chat: ChatDto },
+    ChatUpdated {
+        chat: ChatDto,
+    },
     ReadMark {
         chat_id: i64,
         user_id: i64,
@@ -397,7 +407,10 @@ pub enum UpdateEventDto {
         reactions: Vec<ReactionCounterDto>,
     },
     FoldersUpdated,
-    PresenceUpdated { user_id: i64, is_online: bool },
+    PresenceUpdated {
+        user_id: i64,
+        is_online: bool,
+    },
     OutboxConfirmed {
         chat_id: i64,
         cid: i64,
@@ -414,9 +427,15 @@ pub enum UpdateEventDto {
         operation: String,
         message: String,
     },
-    Lagged { skipped: u64 },
-    UnknownEvent { event_type: String },
-    Error { message: String },
+    Lagged {
+        skipped: u64,
+    },
+    UnknownEvent {
+        event_type: String,
+    },
+    Error {
+        message: String,
+    },
 }
 
 pub fn parse_device_preset(raw: &str) -> DevicePreset {
@@ -447,11 +466,7 @@ pub fn map_attachment(a: &MessageAttach) -> AttachmentDto {
         // Keep the advertised URLs separate so Android can choose a static preview
         // even when another field refers to an animation.
         sticker_image_candidates: if a.attach_type == "STICKER" {
-            a.url
-                .iter()
-                .chain(a.photo_url.iter())
-                .cloned()
-                .collect()
+            a.url.iter().chain(a.photo_url.iter()).cloned().collect()
         } else {
             Vec::new()
         },
@@ -499,10 +514,7 @@ pub fn map_message(cache: &ClientCache, chat_id: i64, cm: &CachedMessage) -> Mes
                 let rid = link
                     .message_id
                     .or_else(|| link.message.as_ref().map(|m| m.id));
-                let r_sender = link
-                    .message
-                    .as_ref()
-                    .map(|m| cache.sender_label(m.sender));
+                let r_sender = link.message.as_ref().map(|m| cache.sender_label(m.sender));
                 let r_preview = link.message.as_ref().map(|m| m.preview());
                 (rid, r_sender, r_preview, None)
             }
@@ -829,7 +841,9 @@ mod sticker_mapping_tests {
         let attachment: MessageAttach =
             serde_json::from_value(json!({ "_type": "STICKER", "stickerId": 123 }))
                 .expect("valid SDK attachment fixture");
-        assert!(map_attachment(&attachment).sticker_image_candidates.is_empty());
+        assert!(map_attachment(&attachment)
+            .sticker_image_candidates
+            .is_empty());
     }
 
     #[test]

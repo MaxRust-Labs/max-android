@@ -17,8 +17,8 @@ use crate::dto::{
     chat_matches_folder, map_chat, map_folder, map_message, map_raw_message, map_reaction_info,
     map_reactions_for_message, now_millis, parse_device_preset, resolve_reactions_changed,
     resolve_you_reacted, AuthStateDto, ChatDto, ClientOptionsDto, ConnectionStateDto,
-    EditHistoryEntryDto, FfiError, FolderDto, FtsSearchHitDto, IntegrityInfoDto,
-    MessageCursorDto, MessageDto, ReactionCounterDto, UpdateEventDto,
+    EditHistoryEntryDto, FfiError, FolderDto, FtsSearchHitDto, IntegrityInfoDto, MessageCursorDto,
+    MessageDto, ReactionCounterDto, UpdateEventDto,
 };
 
 static LOG_INIT: Once = Once::new();
@@ -88,7 +88,9 @@ impl MaxAndroidBridge {
             .map_err(|e| FfiError::Storage {
                 detail: e.to_string(),
             })?;
-        Ok(rec.and_then(|r| r.login_token).is_some_and(|t| !t.trim().is_empty()))
+        Ok(rec
+            .and_then(|r| r.login_token)
+            .is_some_and(|t| !t.trim().is_empty()))
     }
 
     pub async fn import_session_json(&self, json: String) -> Result<(), FfiError> {
@@ -377,9 +379,13 @@ impl MaxAndroidBridge {
                 }
             }
             let sqlite = self.sqlite.read().await.clone();
-            if let Some(chat) = sqlite.get_chat(chat_id).await.map_err(|e| FfiError::Storage {
-                detail: e.to_string(),
-            })? {
+            if let Some(chat) = sqlite
+                .get_chat(chat_id)
+                .await
+                .map_err(|e| FfiError::Storage {
+                    detail: e.to_string(),
+                })?
+            {
                 let mut cache = client.cache().write().unwrap();
                 cache.upsert_chat(chat.clone());
                 return Ok(Some(map_chat(&cache, &chat, now_ms, now_inst)));
@@ -600,11 +606,7 @@ impl MaxAndroidBridge {
         }
     }
 
-    pub async fn retry_outbox_message(
-        &self,
-        chat_id: i64,
-        cid: i64,
-    ) -> Result<bool, FfiError> {
+    pub async fn retry_outbox_message(&self, chat_id: i64, cid: i64) -> Result<bool, FfiError> {
         let client = self.require_client().await?;
         Ok(client.messages().retry_outbox(chat_id, cid).await?)
     }
@@ -694,7 +696,10 @@ impl MaxAndroidBridge {
                         })?
                 }
             };
-            let combined_text = match (caption.as_deref().map(str::trim).filter(|s| !s.is_empty()), msg.text.trim()) {
+            let combined_text = match (
+                caption.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                msg.text.trim(),
+            ) {
                 (Some(cap), "") => Some(cap.to_owned()),
                 (Some(cap), orig) => Some(format!("{cap}\n{orig}")),
                 (None, orig) if !orig.is_empty() => Some(orig.to_owned()),
@@ -750,7 +755,10 @@ impl MaxAndroidBridge {
         message_id: i64,
     ) -> Result<Vec<ReactionCounterDto>, FfiError> {
         let client = self.require_client().await?;
-        let resp = client.messages().cancel_reaction(chat_id, message_id).await?;
+        let resp = client
+            .messages()
+            .cancel_reaction(chat_id, message_id)
+            .await?;
         if let Some(info) = resp.reaction_info.as_ref() {
             return Ok(map_reaction_info(Some(info)));
         }
@@ -944,7 +952,8 @@ impl MaxAndroidBridge {
         if let Some(client) = self.client.read().await.clone() {
             // A stalled server must not prevent local sign-out.
             let sessions = client.sessions();
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), sessions.logout()).await;
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_secs(5), sessions.logout()).await;
         }
         self.stop_existing().await;
         let sqlite = self.sqlite.read().await.clone();
@@ -954,7 +963,10 @@ impl MaxAndroidBridge {
         if let Some(mut rec) = sqlite.load_session_async().await.map_err(storage_error)? {
             rec.login_token = None;
             rec.auth_checkpoint = None;
-            sqlite.save_session_async(&rec).await.map_err(storage_error)?;
+            sqlite
+                .save_session_async(&rec)
+                .await
+                .map_err(storage_error)?;
         }
         Ok(())
     }
@@ -992,11 +1004,17 @@ impl MaxAndroidBridge {
             builder = builder.max_reconnect_attempts(limit as usize);
         }
 
-        if let Some(proxy) = opts.proxy_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(proxy) = opts
+            .proxy_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             builder = builder.proxy_url(proxy)?;
         }
 
-        if let Ok(Some((ver, baseline))) = sqlite.load_latest_integrity_baseline("arm64-v8a").await {
+        if let Ok(Some((ver, baseline))) = sqlite.load_latest_integrity_baseline("arm64-v8a").await
+        {
             info!(version = %ver, "using custom integrity baseline from SQLite");
             builder = builder.integrity(baseline);
         }
@@ -1028,7 +1046,9 @@ impl MaxAndroidBridge {
             Some(c) => rows.iter().map(|cm| map_message(c, chat_id, cm)).collect(),
             None => {
                 let empty = ClientCache::new();
-                rows.iter().map(|cm| map_message(&empty, chat_id, cm)).collect()
+                rows.iter()
+                    .map(|cm| map_message(&empty, chat_id, cm))
+                    .collect()
             }
         }
     }
@@ -1105,7 +1125,9 @@ impl MaxAndroidBridge {
                                         resolved_ids.insert(c.id);
                                     }
                                 }
-                                if let Ok(resolved) = c_bg.contacts().resolve_missing_from_cache().await {
+                                if let Ok(resolved) =
+                                    c_bg.contacts().resolve_missing_from_cache().await
+                                {
                                     for c in resolved {
                                         resolved_ids.insert(c.id);
                                     }
@@ -1164,7 +1186,9 @@ impl MaxAndroidBridge {
                             let c_bg = client_for_loop.clone();
                             let l_bg = Arc::clone(&listener);
                             tokio::spawn(async move {
-                                if let Ok(resolved) = c_bg.contacts().resolve_missing_from_cache().await {
+                                if let Ok(resolved) =
+                                    c_bg.contacts().resolve_missing_from_cache().await
+                                {
                                     if !resolved.is_empty() {
                                         let ids: std::collections::HashSet<i64> =
                                             resolved.into_iter().map(|c| c.id).collect();
@@ -1358,9 +1382,7 @@ impl MaxAndroidBridge {
                     },
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                         warn!(skipped, "event listener lagged");
-                        listener.on_event(UpdateEventDto::Lagged {
-                            skipped: skipped as u64,
-                        });
+                        listener.on_event(UpdateEventDto::Lagged { skipped });
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }

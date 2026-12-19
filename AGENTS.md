@@ -17,8 +17,13 @@ Run these commands from the repository root with the [CI prerequisites](agent_do
 
 ```sh
 git diff --check origin/main...HEAD
+python -B -m unittest discover -s scripts
+python scripts/check_repository.py
+python scripts/check_kotlin.py origin/main
+cargo fmt --manifest-path rust/max-android-ffi/Cargo.toml --check
+cargo clippy --locked --manifest-path rust/max-android-ffi/Cargo.toml --all-targets --all-features -- -D warnings
 cargo test --locked --manifest-path rust/max-android-ffi/Cargo.toml
-./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
 ```
 
 For documentation-only changes, check relative links, paths, command names and whitespace locally. The required CI build still runs on the PR.
