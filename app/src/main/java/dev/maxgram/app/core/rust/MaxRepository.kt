@@ -209,7 +209,11 @@ class MaxRepository(
                 val backend = bridge ?: return
                 if (uid == 0L || epoch != sessionEpoch || uid != _myUserId.value) return
                 val updated = backend.listFolders()
-                if (epoch == sessionEpoch && uid == _myUserId.value && bridge === backend) chatRepository.applyFolders(updated)
+                if (epoch == sessionEpoch && uid == _myUserId.value && bridge === backend) {
+                    chatRepository.applyFolders(
+                        updated
+                    )
+                }
             }
         }
 
@@ -260,6 +264,7 @@ class MaxRepository(
     private val folderMutex = Mutex()
     private val reconnectMutex = Mutex()
     private val nextCid = AtomicLong(System.currentTimeMillis() * 1000L)
+
     @Volatile private var sessionEpoch = 1L
     private var appliedConnectOptions: ClientOptionsDto? = null
 
@@ -305,10 +310,12 @@ class MaxRepository(
                 val prev = _settings.value
                 _settings.value = newSettings
                 val b = bridge
-                if (b != null && (prev.proxyUrl != newSettings.proxyUrl ||
-                        prev.preserveDeletedMessages != newSettings.preserveDeletedMessages ||
-                        prev.deviceIdMode != newSettings.deviceIdMode ||
-                        prev.customDeviceId != newSettings.customDeviceId)
+                if (b != null && (
+                        prev.proxyUrl != newSettings.proxyUrl ||
+                            prev.preserveDeletedMessages != newSettings.preserveDeletedMessages ||
+                            prev.deviceIdMode != newSettings.deviceIdMode ||
+                            prev.customDeviceId != newSettings.customDeviceId
+                        )
                 ) {
                     b.updateOptions(newSettings.toClientOptions())
                 }
@@ -491,7 +498,11 @@ class MaxRepository(
         folderMutex.withLock {
             if (epoch != sessionEpoch || uid != _myUserId.value || bridge !== b) return
             val foldersList = b.listFolders()
-            if (epoch == sessionEpoch && uid == _myUserId.value && bridge === b) chatRepository.applyFolders(foldersList)
+            if (epoch == sessionEpoch && uid == _myUserId.value && bridge === b) {
+                chatRepository.applyFolders(
+                    foldersList
+                )
+            }
         }
     }
 
@@ -500,6 +511,21 @@ class MaxRepository(
         val uid = _myUserId.value
         return b.listChats(filter, folderId).map { withGhostUnread(uid, it) }
     }
+
+    suspend fun changeFolderMembership(folderId: String, ids: Set<Long>, add: Boolean) =
+        changeFolders("Не удалось изменить состав папки") { backend ->
+            val folder = backend.refreshFolders().first { it.id == folderId && it.id !in ALL_FOLDER_IDS }
+            val include = if (add) folder.includeIds + ids else folder.includeIds - ids
+            val exclude = if (add) folder.excludeIds - ids else folder.excludeIds + ids
+            backend.updateFolder(
+                folder.id,
+                folder.title,
+                include.distinct(),
+                exclude.distinct(),
+                folder.filters,
+                folder.emoji,
+            )
+        }
 
     suspend fun refreshServerFolders() = changeFolders("Не удалось обновить папки") {
         it.refreshFolders()
@@ -524,12 +550,12 @@ class MaxRepository(
             for (id in ids) {
                 if (epoch != sessionEpoch || uid != myUserId.value || uid == 0L) break
                 try {
-                    backend.setChatMuted(id, muted)
+                    val confirmed = backend.setChatMuted(id, muted)
                     if (epoch != sessionEpoch || uid != myUserId.value) break
                     chatRepository.chatsById.value[id]?.let { chat ->
-                        chatRepository.applyChatUpdated(chat.copy(isMuted = muted))
+                        chatRepository.applyChatUpdated(chat.copy(isMuted = confirmed))
                     }
-                    failed.remove(id)
+                    if (confirmed == muted) failed.remove(id)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: FfiException) {
@@ -599,7 +625,11 @@ class MaxRepository(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (epoch == sessionEpoch && uid == _myUserId.value && bridge === backend) syncManager.reportFolderError(error)
+                if (epoch == sessionEpoch && uid == _myUserId.value && bridge === backend) {
+                    syncManager.reportFolderError(
+                        error
+                    )
+                }
                 Result.failure(failure)
             }
         }

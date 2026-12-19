@@ -16,12 +16,12 @@ import dev.maxgram.app.core.rust.uniffi.FtsSearchHitDto
 import dev.maxgram.app.core.rust.uniffi.MessageDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
@@ -443,6 +443,16 @@ class ChatListViewModel(
         }
     }
 
+    fun changeFolderMembership(folderId: String, add: Boolean) {
+        val ids = _selectedChatIds.value
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            if (repository.changeFolderMembership(folderId, ids, add).isSuccess) {
+                _selectedChatIds.update { it - ids }
+            }
+        }
+    }
+
     fun deleteServerFolder(folderId: String) {
         viewModelScope.launch {
             repository.deleteServerFolders(listOf(folderId))
@@ -604,6 +614,7 @@ class ChatListViewModel(
                 ),
             )
         }
+
         /**
          * Builds top tabs purely from MAX's own server folders (falling back to a single
          * "Все" tab when offline/empty) plus user-added custom tabs. Zero hardcoded extra tabs!
@@ -642,7 +653,8 @@ class ChatListViewModel(
 
             for (folder in folders) {
                 val prefix = folder.emoji?.takeIf { it.isNotBlank() }?.let { "$it " } ?: ""
-                val matched = sortChatsWithPins(allChats.filter { chatMatchesServerFolder(it, folder) }, folder.favorites)
+                val matched =
+                    sortChatsWithPins(allChats.filter { chatMatchesServerFolder(it, folder) }, folder.favorites)
                 val (badge, allMuted) = countBadges(matched)
                 tabs.add(
                     ChatTabItem(

@@ -269,10 +269,30 @@ private fun DrawScope.drawPrivacyBadge(
     val bowScale = 0.9f + 0.1f * visibility + 0.04f * pulse
     val loopR = 14.dp.toPx() * bowScale
     val loopStroke = Stroke(width = 6.5.dp.toPx(), cap = StrokeCap.Round)
-    drawCircle(color = Color.White, radius = loopR, center = Offset(cx - loopR * 0.85f, cy - loopR * 0.85f), style = loopStroke)
-    drawCircle(color = Color.White, radius = loopR, center = Offset(cx + loopR * 0.85f, cy - loopR * 0.85f), style = loopStroke)
-    drawCircle(color = Color.White, radius = loopR * 0.82f, center = Offset(cx - loopR * 0.72f, cy + loopR * 0.72f), style = loopStroke)
-    drawCircle(color = Color.White, radius = loopR * 0.82f, center = Offset(cx + loopR * 0.72f, cy + loopR * 0.72f), style = loopStroke)
+    drawCircle(
+        color = Color.White,
+        radius = loopR,
+        center = Offset(cx - loopR * 0.85f, cy - loopR * 0.85f),
+        style = loopStroke
+    )
+    drawCircle(
+        color = Color.White,
+        radius = loopR,
+        center = Offset(cx + loopR * 0.85f, cy - loopR * 0.85f),
+        style = loopStroke
+    )
+    drawCircle(
+        color = Color.White,
+        radius = loopR * 0.82f,
+        center = Offset(cx - loopR * 0.72f, cy + loopR * 0.72f),
+        style = loopStroke
+    )
+    drawCircle(
+        color = Color.White,
+        radius = loopR * 0.82f,
+        center = Offset(cx + loopR * 0.72f, cy + loopR * 0.72f),
+        style = loopStroke
+    )
 }
 
 private fun DrawScope.drawInfinityBubble(
@@ -316,24 +336,36 @@ private fun DrawScope.drawInfinityBubble(
     val infPath = Path().apply {
         moveTo(cx, iy)
         cubicTo(
-            cx + infW * 0.45f, iy - infH * 1.45f,
-            cx + infW, iy - infH * 0.95f,
-            cx + infW, iy,
+            cx + infW * 0.45f,
+            iy - infH * 1.45f,
+            cx + infW,
+            iy - infH * 0.95f,
+            cx + infW,
+            iy,
         )
         cubicTo(
-            cx + infW, iy + infH * 0.95f,
-            cx + infW * 0.45f, iy + infH * 1.45f,
-            cx, iy,
+            cx + infW,
+            iy + infH * 0.95f,
+            cx + infW * 0.45f,
+            iy + infH * 1.45f,
+            cx,
+            iy,
         )
         cubicTo(
-            cx - infW * 0.45f, iy - infH * 1.45f,
-            cx - infW, iy - infH * 0.95f,
-            cx - infW, iy,
+            cx - infW * 0.45f,
+            iy - infH * 1.45f,
+            cx - infW,
+            iy - infH * 0.95f,
+            cx - infW,
+            iy,
         )
         cubicTo(
-            cx - infW, iy + infH * 0.95f,
-            cx - infW * 0.45f, iy + infH * 1.45f,
-            cx, iy,
+            cx - infW,
+            iy + infH * 0.95f,
+            cx - infW * 0.45f,
+            iy + infH * 1.45f,
+            cx,
+            iy,
         )
     }
     drawPath(
@@ -452,8 +484,16 @@ private fun DrawScope.drawCloudMedia(
             center = smileCenter,
             style = Stroke(width = 2.5.dp.toPx()),
         )
-        drawCircle(color = glyph, radius = 1.8.dp.toPx(), center = Offset(smileCenter.x - 4.dp.toPx(), smileCenter.y - 3.dp.toPx()))
-        drawCircle(color = glyph, radius = 1.8.dp.toPx(), center = Offset(smileCenter.x + 4.dp.toPx(), smileCenter.y - 3.dp.toPx()))
+        drawCircle(
+            color = glyph,
+            radius = 1.8.dp.toPx(),
+            center = Offset(smileCenter.x - 4.dp.toPx(), smileCenter.y - 3.dp.toPx())
+        )
+        drawCircle(
+            color = glyph,
+            radius = 1.8.dp.toPx(),
+            center = Offset(smileCenter.x + 4.dp.toPx(), smileCenter.y - 3.dp.toPx())
+        )
         drawArc(
             color = glyph,
             startAngle = 20f,

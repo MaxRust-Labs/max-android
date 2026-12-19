@@ -21,7 +21,15 @@ class ChatPreviewLoaderTest {
         val loader = ChatPreviewLoader<String, String>(
             scope = this,
             loadLocal = { chat -> if (chat == "A") emptyList() else listOf("message from B") },
-            loadRemote = { chat -> if (chat == "A") withContext(NonCancellable) { oldResult.await() } else listOf("message from B") },
+            loadRemote = { chat ->
+                if (chat == "A") {
+                    withContext(NonCancellable) {
+                        oldResult.await()
+                    }
+                } else {
+                    listOf("message from B")
+                }
+            },
         )
 
         loader.open("A")

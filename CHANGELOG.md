@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+- Updated authentication, country selection, phone masks, proxy validation, app theme and root navigation.
+- Added chat previews, multi-select, archive undo, swipes and local search across chats and indexed messages.
+- Pinned MaxRust 0.11.0 at 2a4a90b. Added MAX folder membership, favorites and notification writes. The archive stays local to each account.
+- Pending verification includes live MAX synchronization, visual comparison and upgrade checks.
+
 ## 0.3.0
 
 - Pinned `max-android-ffi` to `max-rust` `v0.3.0` (`ae7f7d1`, removed local `[patch]`, verified `--locked` build directly from GitHub).

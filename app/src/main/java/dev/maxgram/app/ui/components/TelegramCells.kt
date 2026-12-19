@@ -84,7 +84,12 @@ fun TelegramSectionGap(
             .background(colors.sectionBackground)
             .drawBehind {
                 drawLine(colors.divider, Offset(0f, 0.5f), Offset(size.width, 0.5f), strokeWidth = 1f)
-                drawLine(colors.divider, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), strokeWidth = 1f)
+                drawLine(
+                    colors.divider,
+                    Offset(0f, size.height - 0.5f),
+                    Offset(size.width, size.height - 0.5f),
+                    strokeWidth = 1f
+                )
             },
     )
 }
@@ -138,7 +143,13 @@ fun TelegramSwitch(
 ) {
     val colors = LocalMaxColors.current
     val trackColor by animateColorAsState(
-        targetValue = if (checked) colors.accent else colors.secondaryText.copy(alpha = if (colors.isDark) 0.42f else 0.35f),
+        targetValue = if (checked) {
+            colors.accent
+        } else {
+            colors.secondaryText.copy(
+                alpha = if (colors.isDark) 0.42f else 0.35f
+            )
+        },
         animationSpec = tween(160, easing = MaxMotion.DefaultEasing),
         label = "tg_switch_track",
     )

@@ -17,7 +17,7 @@
 An independent Android client for MAX built with **Kotlin, Jetpack Compose and Rust**. MaxGram connects directly through the MaxRust SDK and does not require MaxServer.
 
 > [!IMPORTANT]
-> **0.3.0 (debug build, `versionCode = 9`).** MaxGram is unofficial and is not affiliated with or endorsed by MAX or VK. The build below creates a debug APK, not a signed release.
+> **0.4.0 (debug build, `versionCode = 16`).** MaxGram is unofficial and is not affiliated with or endorsed by MAX or VK. The build below creates a debug APK, not a signed release.
 
 ---
 

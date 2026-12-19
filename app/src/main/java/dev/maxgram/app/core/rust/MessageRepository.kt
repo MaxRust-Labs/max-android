@@ -183,7 +183,9 @@ class MessageRepository(
     suspend fun reconcileActiveChat(chatId: Long) = lockFor(chatId).withLock {
         val backend = backendProvider() ?: return@withLock
         val now = nowMillis()
-        val local = runCatching { backend.getMessagesLocalBeforeCursor(chatId, null, pageSize.toLong()) }.getOrDefault(emptyList())
+        val local = runCatching {
+            backend.getMessagesLocalBeforeCursor(chatId, null, pageSize.toLong())
+        }.getOrDefault(emptyList())
         val remote = runCatching { backend.fetchChatHistory(chatId, now, pageSize, 0) }.getOrDefault(emptyList())
         if (remote.isNotEmpty()) {
             recordRange(chatId, now, backward = pageSize, forward = 0, items = remote)
@@ -398,7 +400,9 @@ internal fun mergeMessageLists(
     for (msg in existing) ingest(msg)
     for (msg in incoming) ingest(msg)
 
-    return merged.sortedWith(compareBy<MessageDto> { it.timeMs }.thenBy { it.seq }.thenBy { it.id }.thenBy { it.cid ?: 0L })
+    return merged.sortedWith(
+        compareBy<MessageDto> { it.timeMs }.thenBy { it.seq }.thenBy { it.id }.thenBy { it.cid ?: 0L }
+    )
 }
 
 private fun sendStatusRank(status: String): Int = when (status) {

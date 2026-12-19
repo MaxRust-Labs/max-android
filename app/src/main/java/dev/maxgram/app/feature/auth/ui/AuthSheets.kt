@@ -239,8 +239,11 @@ fun ProxySettingsSheet(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = if (currentProxyUrl.isBlank()) "Сейчас подключение идёт напрямую"
-                else "Активен: $currentProxyUrl",
+                text = if (currentProxyUrl.isBlank()) {
+                    "Сейчас подключение идёт напрямую"
+                } else {
+                    "Активен: $currentProxyUrl"
+                },
                 color = colors.secondaryText,
                 fontSize = 13.sp,
             )
@@ -436,7 +439,12 @@ fun SessionImportSheet(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().height(46.dp),
             ) {
-                Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Rounded.FileOpen,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(18.dp)
+                )
                 Spacer(Modifier.width(8.dp))
                 Text("Выбрать файл .json", color = colors.accent, fontWeight = FontWeight.Medium)
             }
@@ -660,31 +668,38 @@ fun TermsOfServiceSheet(onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "MaxGram — независимый неофициальный клиент для мессенджера MAX. Приложение не связано с разработчиками официального сервиса MAX и Telegram.",
+                    text = "MaxGram — независимый неофициальный клиент для мессенджера MAX. " +
+                        "Приложение не связано с разработчиками официального сервиса MAX и Telegram.",
                     color = colors.primaryText,
                     fontSize = 14.5.sp,
                     lineHeight = 20.sp,
                 )
                 Text(
-                    text = "1. Учётная запись и безопасность. Вы используете собственный номер телефона и сессию MAX. Токены и локальная база сообщений хранятся только на вашем устройстве.",
+                    text = "1. Учётная запись и безопасность. Вы используете собственный номер телефона и " +
+                        "сессию MAX. Токены и локальная база сообщений хранятся только на вашем устройстве.",
                     color = colors.secondaryText,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
                 )
                 Text(
-                    text = "2. Экспериментальные режимы. Включение Web-рукопожатия («Всегда отправлять SMS»), прокси и ручная подмена Device ID могут приводить к сбросу активных сессий или дополнительным проверкам безопасности со стороны сервера.",
+                    text = "2. Экспериментальные режимы. Включение Web-рукопожатия («Всегда отправлять SMS»), " +
+                        "прокси и ручная подмена Device ID могут приводить к сбросу активных сессий или " +
+                        "дополнительным проверкам безопасности со стороны сервера.",
                     color = colors.secondaryText,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
                 )
                 Text(
-                    text = "3. Приватность и локальные функции. Режим невидимки, сохранение удалённых сообщений и очистка EXIF работают локально. Приложение не передаёт переписку сторонним серверам.",
+                    text = "3. Приватность и локальные функции. Режим невидимки, сохранение удалённых сообщений " +
+                        "и очистка EXIF работают локально. Приложение не передаёт переписку сторонним серверам.",
                     color = colors.secondaryText,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
                 )
                 Text(
-                    text = "4. Отказ от гарантий. Поскольку протокол стороннего сервиса может меняться без уведомления, отдельные функции (вход по QR-коду, загрузка контактов и preset-аватары) могут быть временно ограничены.",
+                    text = "4. Отказ от гарантий. Поскольку протокол стороннего сервиса может меняться без " +
+                        "уведомления, отдельные функции (вход по QR-коду, загрузка контактов и preset-аватары) " +
+                        "могут быть временно ограничены.",
                     color = colors.secondaryText,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
@@ -787,8 +802,10 @@ fun ExperimentalSmsWarningDialog(
         },
         text = {
             Text(
-                text = "В этом режиме приложение представляется браузером (deviceType = WEB), чтобы сервер отправил код по SMS вместо push-уведомления. " +
-                    "Использование веб-рукопожатия может сбросить текущую проверку или вызвать дополнительные ограничения безопасности.",
+                text = "В этом режиме приложение представляется браузером (deviceType = WEB), " +
+                    "чтобы сервер отправил код по SMS вместо push-уведомления. " +
+                    "Использование веб-рукопожатия может сбросить текущую проверку или " +
+                    "вызвать дополнительные ограничения безопасности.",
                 color = colors.primaryText,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,

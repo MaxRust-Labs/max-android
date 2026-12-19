@@ -12,6 +12,7 @@ private const val FILTER_CHANNEL = 2
 private const val FILTER_CHAT = 3
 private const val FILTER_DIALOG = 4
 private const val FILTER_MUTED = 7
+private const val FILTER_BOT = 10
 private const val FILTER_NOT_MUTED = 11
 
 internal fun chatMatchesServerFolder(chat: ChatDto, folder: FolderDto): Boolean {
@@ -23,11 +24,12 @@ internal fun chatMatchesServerFolder(chat: ChatDto, folder: FolderDto): Boolean 
     if (folder.filters.isEmpty()) return false
 
     val typeFilters = folder.filters.filter {
-        it == FILTER_DIALOG || it == FILTER_CHAT || it == FILTER_CHANNEL
+        it == FILTER_DIALOG || it == FILTER_CHAT || it == FILTER_CHANNEL || it == FILTER_BOT
     }
     if (typeFilters.isNotEmpty()) {
         val typeOk = typeFilters.any { f ->
             when (f) {
+                FILTER_BOT -> chat.isBot
                 FILTER_DIALOG -> chat.chatType == "DIALOG"
                 FILTER_CHAT -> chat.chatType == "CHAT"
                 FILTER_CHANNEL -> chat.chatType == "CHANNEL"

@@ -464,7 +464,7 @@ impl MaxAndroidBridge {
         Ok(resp.folders.iter().map(|f| map_folder(&cache, f)).collect())
     }
 
-    pub async fn set_chat_muted(&self, chat_id: i64, muted: bool) -> Result<(), FfiError> {
+    pub async fn set_chat_muted(&self, chat_id: i64, muted: bool) -> Result<bool, FfiError> {
         let client = self.require_client().await?;
         let until = if muted { -1 } else { 0 };
         let reply: rmpv::Value = client
@@ -492,7 +492,7 @@ impl MaxAndroidBridge {
             chat.options
                 .insert("dontDisturbUntil".into(), confirmed.into());
         }
-        Ok(())
+        Ok(confirmed < 0 || confirmed > now_millis())
     }
 
     pub async fn set_chat_pins(
@@ -1245,7 +1245,6 @@ impl MaxAndroidBridge {
         let mut rx = client.subscribe();
         let client_for_loop = client.clone();
         let preserve = self.options.read().await.preserve_deleted_messages;
-        let sqlite = self.sqlite.read().await.clone();
 
         let handle = tokio::spawn(async move {
             let listener: Arc<dyn MaxEventListener> = Arc::from(listener);
@@ -1284,7 +1283,6 @@ impl MaxAndroidBridge {
                             });
                             let c_bg = client_for_loop.clone();
                             let l_bg = Arc::clone(&listener);
-                            let s_bg = sqlite.clone();
                             tokio::spawn(async move {
                                 let mut resolved_ids = std::collections::HashSet::new();
                                 if let Ok(sync_resp) = c_bg.contacts().sync(0).await {
@@ -1320,21 +1318,7 @@ impl MaxAndroidBridge {
                                 if !resolved_ids.is_empty() {
                                     emit_chats_for_resolved_contacts(&c_bg, &l_bg, &resolved_ids);
                                 }
-                                if let Ok(f_resp) = c_bg.folders().list(0).await {
-                                    if let Err(err) = s_bg
-                                        .save_folders(
-                                            f_resp.folder_sync,
-                                            &f_resp.folders,
-                                            &f_resp.folders_order,
-                                        )
-                                        .await
-                                    {
-                                        warn!("SQLite save_folders failed after login: {err}");
-                                        l_bg.on_event(UpdateEventDto::StorageError {
-                                            operation: "save_folders".to_owned(),
-                                            message: err.to_string(),
-                                        });
-                                    }
+                                if c_bg.folders().list(0).await.is_ok() {
                                     l_bg.on_event(UpdateEventDto::FoldersUpdated);
                                 }
                             });
@@ -1442,17 +1426,7 @@ impl MaxAndroidBridge {
                                 reactions,
                             });
                         }
-                        Update::FoldersUpdated(f) => {
-                            if let Err(err) = sqlite
-                                .save_folders(f.folder_sync, &f.folders, &f.folders_order)
-                                .await
-                            {
-                                warn!("SQLite save_folders failed on FoldersUpdated: {err}");
-                                listener.on_event(UpdateEventDto::StorageError {
-                                    operation: "save_folders".to_owned(),
-                                    message: err.to_string(),
-                                });
-                            }
+                        Update::FoldersUpdated(_) => {
                             listener.on_event(UpdateEventDto::FoldersUpdated);
                         }
                         Update::Presence(p) => {

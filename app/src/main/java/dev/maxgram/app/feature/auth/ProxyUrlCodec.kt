@@ -89,7 +89,9 @@ object ProxyUrlCodec {
         if (config.protocol == ProxyProtocol.NONE) return null
         val host = config.host.trim()
         if (host.isEmpty()) return "РЈРєР°Р¶РёС‚Рµ Р°РґСЂРµСЃ СЃРµСЂРІРµСЂР° (host)"
-        if (host.any(Char::isWhitespace)) return "РђРґСЂРµСЃ СЃРµСЂРІРµСЂР° РЅРµ РґРѕР»Р¶РµРЅ СЃРѕРґРµСЂР¶Р°С‚СЊ РїСЂРѕР±РµР»С‹"
+        if (host.any(Char::isWhitespace)) {
+            return "РђРґСЂРµСЃ СЃРµСЂРІРµСЂР° РЅРµ РґРѕР»Р¶РµРЅ СЃРѕРґРµСЂР¶Р°С‚СЊ РїСЂРѕР±РµР»С‹"
+        }
         if (host.any { it in "/?#@" || it.isISOControl() }) return "Укажите только адрес сервера"
         if (config.password.isNotEmpty() && config.username.isBlank()) return "Введите имя пользователя"
         val portNum = config.port.trim().toIntOrNull()

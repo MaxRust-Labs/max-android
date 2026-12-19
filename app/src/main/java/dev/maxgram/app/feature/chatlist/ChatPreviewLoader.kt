@@ -22,7 +22,9 @@ internal class ChatPreviewLoader<C, M>(
     private val mergeMessages: (local: List<M>, remote: List<M>) -> List<M> = { local, remote ->
         remote.ifEmpty { local }
     },
-    private val errorMessage: (Throwable) -> String = { it.message?.takeIf(String::isNotBlank) ?: "Не удалось загрузить сообщения" },
+    private val errorMessage: (
+        Throwable
+    ) -> String = { it.message?.takeIf(String::isNotBlank) ?: "Не удалось загрузить сообщения" },
 ) {
     private val _state = MutableStateFlow(ChatPreviewState<C, M>())
     val state = _state.asStateFlow()

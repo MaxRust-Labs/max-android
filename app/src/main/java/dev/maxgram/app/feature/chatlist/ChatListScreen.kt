@@ -16,13 +16,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -79,8 +77,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.saveable.mapSaver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -88,6 +84,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.mapSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,7 +118,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -155,7 +152,6 @@ fun ChatListScreen(
     viewModel: ChatListViewModel,
     onOpenChat: (Long) -> Unit,
     onOpenSearchHit: (FtsSearchHitDto) -> Unit,
-    onOpenSettings: () -> Unit,
     onCompose: () -> Unit,
     onOpenDevTools: () -> Unit,
     bottomContentPadding: Dp = 96.dp,
@@ -188,7 +184,12 @@ fun ChatListScreen(
         state.myUserId,
         saver = mapSaver(
             save = { states: MutableMap<String, LazyListState> ->
-                states.mapValues { (_, list) -> intArrayOf(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) }
+                states.mapValues { (_, list) ->
+                    intArrayOf(
+                        list.firstVisibleItemIndex,
+                        list.firstVisibleItemScrollOffset
+                    )
+                }
             },
             restore = { saved ->
                 saved.mapValues { (_, value) ->
@@ -230,7 +231,12 @@ fun ChatListScreen(
         }
     }
 
-    val nestedScrollConnection = remember(searchFieldHeightPx, archiveRevealThresholdPx, state.tabs, state.settings.archiveHiddenInList) {
+    val nestedScrollConnection = remember(
+        searchFieldHeightPx,
+        archiveRevealThresholdPx,
+        state.tabs,
+        state.settings.archiveHiddenInList
+    ) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val tabId = state.tabs.getOrNull(pagerState.currentPage)?.id ?: "all"
@@ -259,7 +265,11 @@ fun ChatListScreen(
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 // Pull-to-reveal hidden archive at the very top of tab 0
-                if (pagerState.currentPage == 0 && state.settings.archiveHiddenInList && state.archivedChats.isNotEmpty() && available.y > 0f) {
+                val canRevealArchive = pagerState.currentPage == 0 &&
+                    state.settings.archiveHiddenInList &&
+                    state.archivedChats.isNotEmpty() &&
+                    available.y > 0f
+                if (canRevealArchive) {
                     val next = (archiveRevealPx + available.y * 0.65f).coerceIn(0f, archiveRevealThresholdPx * 1.4f)
                     if (next >= archiveRevealThresholdPx && archiveRevealPx < archiveRevealThresholdPx) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -316,11 +326,12 @@ fun ChatListScreen(
     val listTopPadding = when {
         state.selectedChatIds.isNotEmpty() || state.showArchive -> statusBarTop + MaxDimens.actionBarHeight
         state.searchActive -> statusBarTop + 6.dp + MaxDimens.searchFieldHeight + 6.dp + MaxDimens.filterTabsBarHeight + 4.dp
-        else -> statusBarTop +
-            MaxDimens.actionBarHeight +
-            MaxDimens.searchFieldHeight +
-            (if (expandedTabsVisible) MaxDimens.filterTabsBarHeight + 6.dp else 4.dp) +
-            (if (state.syncError != null) 44.dp else 0.dp)
+        else ->
+            statusBarTop +
+                MaxDimens.actionBarHeight +
+                MaxDimens.searchFieldHeight +
+                (if (expandedTabsVisible) MaxDimens.filterTabsBarHeight + 6.dp else 4.dp) +
+                (if (state.syncError != null) 44.dp else 0.dp)
     }
 
     val closeSearch: () -> Unit = {
@@ -447,8 +458,11 @@ fun ChatListScreen(
                                     isMuted = chat.isMuted,
                                     onClick = {
                                         keyboard?.hide()
-                                        if (state.selectedChatIds.isEmpty()) onOpenChat(chat.id)
-                                        else viewModel.toggleChatSelection(chat.id)
+                                        if (state.selectedChatIds.isEmpty()) {
+                                            onOpenChat(chat.id)
+                                        } else {
+                                            viewModel.toggleChatSelection(chat.id)
+                                        }
                                     },
                                     onRowLongClick = {
                                         keyboard?.hide()
@@ -608,76 +622,76 @@ fun ChatListScreen(
                                             bottom = bottomContentPadding + navBarBottom,
                                         ),
                                     ) {
-                                    if (showArchiveEntry) {
-                                        val archiveVisible = !state.settings.archiveHiddenInList || archiveRevealPx > 4f
-                                        if (archiveVisible) {
-                                            item(key = "archive_row", contentType = "archive_row") {
-                                                val revealFrac = if (state.settings.archiveHiddenInList) {
-                                                    (archiveRevealPx / archiveRevealThresholdPx).coerceIn(0f, 1f)
-                                                } else {
-                                                    1f
-                                                }
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .graphicsLayer {
-                                                            alpha = revealFrac
-                                                            scaleY = 0.7f + 0.3f * revealFrac
-                                                        },
-                                                ) {
-                                                    ArchiveSummaryRow(
-                                                        archivedChats = state.archivedChats,
-                                                        onClick = { viewModel.setShowArchive(true) },
-                                                    )
+                                        if (showArchiveEntry) {
+                                            val archiveVisible = !state.settings.archiveHiddenInList || archiveRevealPx > 4f
+                                            if (archiveVisible) {
+                                                item(key = "archive_row", contentType = "archive_row") {
+                                                    val revealFrac = if (state.settings.archiveHiddenInList) {
+                                                        (archiveRevealPx / archiveRevealThresholdPx).coerceIn(0f, 1f)
+                                                    } else {
+                                                        1f
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .graphicsLayer {
+                                                                alpha = revealFrac
+                                                                scaleY = 0.7f + 0.3f * revealFrac
+                                                            },
+                                                    ) {
+                                                        ArchiveSummaryRow(
+                                                            archivedChats = state.archivedChats,
+                                                            onClick = { viewModel.setShowArchive(true) },
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
 
-                                    items(
-                                        items = chats,
-                                        key = { it.id },
-                                        contentType = { "dialog_row" },
-                                    ) { chat ->
-                                        val isPinned = state.pinnedChatIdSet.contains(chat.id)
-                                        val isSelected = state.selectedChatIds.contains(chat.id)
-                                        val isMuted = chat.isMuted
-                                        SwipeableDialogRow(
-                                            isPinned = isPinned,
-                                            isArchived = false,
-                                            enabled = state.selectedChatIds.isEmpty(),
-                                            onTogglePin = { viewModel.togglePinChat(chat.id) },
-                                            onToggleArchive = { triggerArchiveWithUndo(chat, true) },
-                                        ) {
-                                            TelegramDialogRow(
-                                                chat = chat,
-                                                threeLines = state.settings.dialogThreeLines,
+                                        items(
+                                            items = chats,
+                                            key = { it.id },
+                                            contentType = { "dialog_row" },
+                                        ) { chat ->
+                                            val isPinned = state.pinnedChatIdSet.contains(chat.id)
+                                            val isSelected = state.selectedChatIds.contains(chat.id)
+                                            val isMuted = chat.isMuted
+                                            SwipeableDialogRow(
                                                 isPinned = isPinned,
-                                                isSelected = isSelected,
-                                                isMuted = isMuted,
-                                                draftText = state.draftsByChatId[chat.id],
-                                                onClick = {
-                                                    if (state.selectedChatIds.isNotEmpty()) {
+                                                isArchived = false,
+                                                enabled = state.selectedChatIds.isEmpty(),
+                                                onTogglePin = { viewModel.togglePinChat(chat.id) },
+                                                onToggleArchive = { triggerArchiveWithUndo(chat, true) },
+                                            ) {
+                                                TelegramDialogRow(
+                                                    chat = chat,
+                                                    threeLines = state.settings.dialogThreeLines,
+                                                    isPinned = isPinned,
+                                                    isSelected = isSelected,
+                                                    isMuted = isMuted,
+                                                    draftText = state.draftsByChatId[chat.id],
+                                                    onClick = {
+                                                        if (state.selectedChatIds.isNotEmpty()) {
+                                                            viewModel.toggleChatSelection(chat.id)
+                                                        } else {
+                                                            onOpenChat(chat.id)
+                                                        }
+                                                    },
+                                                    onRowLongClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         viewModel.toggleChatSelection(chat.id)
-                                                    } else {
-                                                        onOpenChat(chat.id)
-                                                    }
-                                                },
-                                                onRowLongClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    viewModel.toggleChatSelection(chat.id)
-                                                },
-                                                onAvatarLongClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    if (state.selectedChatIds.isNotEmpty()) {
-                                                        viewModel.toggleChatSelection(chat.id)
-                                                    } else {
-                                                        viewModel.openHoldPreview(chat)
-                                                    }
-                                                },
-                                            )
+                                                    },
+                                                    onAvatarLongClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        if (state.selectedChatIds.isNotEmpty()) {
+                                                            viewModel.toggleChatSelection(chat.id)
+                                                        } else {
+                                                            viewModel.openHoldPreview(chat)
+                                                        }
+                                                    },
+                                                )
+                                            }
                                         }
-                                    }
                                     }
                                 }
                             }
@@ -706,8 +720,24 @@ fun ChatListScreen(
                     Brush.verticalGradient(
                         0.0f to colors.listBackground,
                         0.72f to colors.listBackground,
-                        0.90f to colors.listBackground.copy(alpha = if (state.searchActive || state.showArchive || state.selectedChatIds.isNotEmpty()) 1f else 0.85f),
-                        1.0f to colors.listBackground.copy(alpha = if (state.searchActive || state.showArchive || state.selectedChatIds.isNotEmpty()) 1f else 0f),
+                        0.90f to colors.listBackground.copy(
+                            alpha = if (
+                                state.searchActive || state.showArchive || state.selectedChatIds.isNotEmpty()
+                            ) {
+                                1f
+                            } else {
+                                0.85f
+                            },
+                        ),
+                        1.0f to colors.listBackground.copy(
+                            alpha = if (
+                                state.searchActive || state.showArchive || state.selectedChatIds.isNotEmpty()
+                            ) {
+                                1f
+                            } else {
+                                0f
+                            },
+                        ),
                     ),
                 )
                 .statusBarsPadding(),
@@ -737,10 +767,20 @@ fun ChatListScreen(
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f),
                         )
+                        val editable = state.tabs.filter {
+                            it.isServerFolder && it.id !in dev.maxgram.app.core.rust.ALL_FOLDER_IDS
+                        }
+                        if (editable.isNotEmpty()) {
+                            SelectionFolders(editable, viewModel)
+                        }
                         IconButton(onClick = viewModel::pinSelected) {
                             Icon(
                                 imageVector = Icons.Rounded.PushPin,
-                                contentDescription = "Закрепить",
+                                contentDescription = if (state.pinnedChatIdSet.containsAll(state.selectedChatIds)) {
+                                    "Открепить"
+                                } else {
+                                    "Закрепить"
+                                },
                                 tint = colors.primaryText,
                             )
                         }
@@ -911,16 +951,22 @@ fun ChatListScreen(
                                 onDismissRequest = { showOverflowMenu = false },
                                 containerColor = colors.surfaceBar,
                             ) {
-                                if (savedChat != null) DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = colors.accent)
-                                    },
-                                    text = { Text("Избранное", color = colors.primaryText) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onOpenChat(savedChat.id)
-                                    },
-                                )
+                                if (savedChat != null) {
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Rounded.Bookmark,
+                                                contentDescription = null,
+                                                tint = colors.accent,
+                                            )
+                                        },
+                                        text = { Text("Избранное", color = colors.primaryText) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onOpenChat(savedChat.id)
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     leadingIcon = {
                                         Icon(
@@ -943,9 +989,18 @@ fun ChatListScreen(
                                 if (state.archivedChats.isNotEmpty()) {
                                     DropdownMenuItem(
                                         leadingIcon = {
-                                            Icon(Icons.Rounded.Archive, contentDescription = null, tint = colors.iconTint)
+                                            Icon(
+                                                Icons.Rounded.Archive,
+                                                contentDescription = null,
+                                                tint = colors.iconTint
+                                            )
                                         },
-                                        text = { Text("Архив (${state.archivedChats.size})", color = colors.primaryText) },
+                                        text = {
+                                            Text(
+                                                "Архив (${state.archivedChats.size})",
+                                                color = colors.primaryText
+                                            )
+                                        },
                                         onClick = {
                                             showOverflowMenu = false
                                             viewModel.setShowArchive(true)
@@ -1027,7 +1082,10 @@ fun ChatListScreen(
                                 ) {
                                     SlidingFilterTabsRow(
                                         tabs = folderTabEntries,
-                                        selectedIndex = pagerState.currentPage.coerceIn(0, (folderTabEntries.size - 1).coerceAtLeast(0)),
+                                        selectedIndex = pagerState.currentPage.coerceIn(
+                                            0,
+                                            (folderTabEntries.size - 1).coerceAtLeast(0)
+                                        ),
                                         positionProvider = {
                                             pagerState.currentPage + pagerState.currentPageOffsetFraction
                                         },
@@ -1224,6 +1282,34 @@ fun ChatListScreen(
 /**
  * Collapsing pill search bar matching `FragmentSearchField` (`48 dp` container, `4 dp` padding, `20 dp` radius).
  */
+@Composable
+private fun SelectionFolders(folders: List<ChatTabItem>, viewModel: ChatListViewModel) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(Icons.Rounded.Folder, contentDescription = "Изменить папки")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            folders.forEach { folder ->
+                DropdownMenuItem(
+                    text = { Text("Добавить в «${folder.title}»") },
+                    onClick = {
+                        expanded = false
+                        viewModel.changeFolderMembership(folder.id, true)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Убрать из «${folder.title}»") },
+                    onClick = {
+                        expanded = false
+                        viewModel.changeFolderMembership(folder.id, false)
+                    },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun FakeSearchFieldPill(
     onClick: () -> Unit,
@@ -1506,14 +1592,22 @@ private fun CategoriesManagementSheet(
                             enabled = idx > 0,
                             modifier = Modifier.size(32.dp),
                         ) {
-                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Выше", modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Rounded.ArrowUpward,
+                                contentDescription = "Выше",
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                         IconButton(
                             onClick = { viewModel.moveServerFolder(tab.id, moveUp = false) },
                             enabled = idx < serverFolders.lastIndex,
                             modifier = Modifier.size(32.dp),
                         ) {
-                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Ниже", modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Rounded.ArrowDownward,
+                                contentDescription = "Ниже",
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                         if (tab.id != "all" && tab.id != "all.chat.folder" && tab.id != "0") {
                             IconButton(
@@ -1569,7 +1663,11 @@ private fun CategoriesManagementSheet(
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(text = "${tab.title} (локальная)", color = colors.primaryText, modifier = Modifier.weight(1f))
+                        Text(
+                            text = "${tab.title} (локальная)",
+                            color = colors.primaryText,
+                            modifier = Modifier.weight(1f)
+                        )
                         IconButton(
                             onClick = { viewModel.removeCustomTab(tab.id) },
                             modifier = Modifier.size(28.dp),

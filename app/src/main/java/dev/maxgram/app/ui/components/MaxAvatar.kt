@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import dev.maxgram.app.ui.theme.LocalMaxColors
-import kotlin.math.abs
 
 private val WHITESPACE_REGEX = Regex("\\s+")
 

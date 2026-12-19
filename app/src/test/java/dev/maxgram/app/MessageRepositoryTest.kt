@@ -70,8 +70,12 @@ class MessageRepositoryTest {
             } else {
                 allMessages.filter {
                     it.timeMs < cursor.timeMs ||
-                        (it.timeMs == cursor.timeMs && (it.seq < cursor.seq ||
-                            (it.seq == cursor.seq && it.id < cursor.messageId)))
+                        (
+                            it.timeMs == cursor.timeMs && (
+                                it.seq < cursor.seq ||
+                                    (it.seq == cursor.seq && it.id < cursor.messageId)
+                                )
+                            )
                 }
             }
             return filtered.takeLast(limit.toInt())
@@ -83,8 +87,12 @@ class MessageRepositoryTest {
             limit: Long,
         ): List<MessageDto> = allMessages.filter {
             it.timeMs > cursor.timeMs ||
-                (it.timeMs == cursor.timeMs && (it.seq > cursor.seq ||
-                    (it.seq == cursor.seq && it.id > cursor.messageId)))
+                (
+                    it.timeMs == cursor.timeMs && (
+                        it.seq > cursor.seq ||
+                            (it.seq == cursor.seq && it.id > cursor.messageId)
+                        )
+                    )
         }.take(limit.toInt())
 
         override suspend fun fetchChatHistory(
@@ -164,8 +172,11 @@ class MessageRepositoryTest {
                 cursor: MessageCursorDto?,
                 limit: Long,
             ): List<MessageDto> =
-                if (cursor == null) staleHistory.takeLast(20)
-                else emptyList()
+                if (cursor == null) {
+                    staleHistory.takeLast(20)
+                } else {
+                    emptyList()
+                }
 
             override suspend fun getMessagesLocalAfterCursor(
                 chatId: Long,

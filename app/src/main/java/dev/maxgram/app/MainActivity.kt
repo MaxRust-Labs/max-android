@@ -240,7 +240,6 @@ private fun MaxGramRootNav(
                                                 ),
                                             )
                                         },
-                                        onOpenSettings = { selectedTab = RootTab.SETTINGS },
                                         onCompose = { selectedTab = RootTab.CONTACTS },
                                         onOpenDevTools = { selectedTab = RootTab.DEVTOOLS },
                                         bottomContentPadding = MaxDimens.mainTabsTotalHeight + 16.dp,
@@ -275,11 +274,17 @@ private fun MaxGramRootNav(
                                             }
                                             LazyColumn(
                                                 modifier = Modifier.fillMaxSize(),
-                                                contentPadding = PaddingValues(bottom = MaxDimens.mainTabsTotalHeight + 24.dp),
+                                                contentPadding = PaddingValues(
+                                                    bottom = MaxDimens.mainTabsTotalHeight + 24.dp
+                                                ),
                                             ) {
                                                 if (dialogs.isEmpty()) {
                                                     item {
-                                                        Text("Пока нет личных диалогов", Modifier.padding(16.dp), color = colors.secondaryText)
+                                                        Text(
+                                                            "Пока нет личных диалогов",
+                                                            Modifier.padding(16.dp),
+                                                            color = colors.secondaryText
+                                                        )
                                                     }
                                                 }
                                                 items(dialogs, key = { it.id }) { contact ->
@@ -308,7 +313,11 @@ private fun MaxGramRootNav(
                                                                 overflow = TextOverflow.Ellipsis,
                                                             )
                                                             Text(
-                                                                text = if (contact.isOnline) "в сети" else contact.subtitle.ifBlank { "недавно" },
+                                                                text = if (contact.isOnline) {
+                                                                    "в сети"
+                                                                } else {
+                                                                    contact.subtitle.ifBlank { "недавно" }
+                                                                },
                                                                 color = if (contact.isOnline) colors.accent else colors.secondaryText,
                                                                 fontSize = 13.5.sp,
                                                                 maxLines = 1,
@@ -397,24 +406,24 @@ private fun MaxGramRootNav(
                             )
                         }
                     },
-                chatContent = { dest, requestBack ->
-                    val chatVm: ChatViewModel = viewModel(
-                        key = "chat_${dest.chatId}_${dest.messageId}",
-                        factory = ChatViewModel.Factory(
-                            chatId = dest.chatId,
-                            repository = app.repository,
-                            preferences = app.preferences,
-                            appContext = app,
-                            searchMessageId = dest.messageId,
-                            searchTimeMs = dest.timeMs,
-                        ),
-                    )
-                    ChatScreen(
-                        viewModel = chatVm,
-                        onBack = requestBack,
-                    )
-                },
-            )
+                    chatContent = { dest, requestBack ->
+                        val chatVm: ChatViewModel = viewModel(
+                            key = "chat_${dest.chatId}_${dest.messageId}",
+                            factory = ChatViewModel.Factory(
+                                chatId = dest.chatId,
+                                repository = app.repository,
+                                preferences = app.preferences,
+                                appContext = app,
+                                searchMessageId = dest.messageId,
+                                searchTimeMs = dest.timeMs,
+                            ),
+                        )
+                        ChatScreen(
+                            viewModel = chatVm,
+                            onBack = requestBack,
+                        )
+                    },
+                )
             }
         }
 
@@ -422,8 +431,14 @@ private fun MaxGramRootNav(
             route = "chat/{chatId}?messageId={messageId}&timeMs={timeMs}",
             arguments = listOf(
                 navArgument("chatId") { type = NavType.LongType },
-                navArgument("messageId") { type = NavType.LongType; defaultValue = 0L },
-                navArgument("timeMs") { type = NavType.LongType; defaultValue = 0L },
+                navArgument("messageId") {
+                    type = NavType.LongType
+                    defaultValue = 0L
+                },
+                navArgument("timeMs") {
+                    type = NavType.LongType
+                    defaultValue = 0L
+                },
             ),
         ) { backStackEntry ->
             val chatId = backStackEntry.arguments?.getLong("chatId") ?: 0L

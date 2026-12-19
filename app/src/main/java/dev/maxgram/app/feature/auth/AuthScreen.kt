@@ -50,7 +50,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FileOpen
@@ -149,7 +148,9 @@ fun AuthScreen(viewModel: AuthViewModel) {
     }
 
     BackHandler(enabled = showCountryPicker) { showCountryPicker = false }
-    BackHandler(enabled = !showCountryPicker && state.step in setOf(AuthStep.CODE, AuthStep.PASSWORD, AuthStep.REGISTER)) {
+    BackHandler(
+        enabled = !showCountryPicker && state.step in setOf(AuthStep.CODE, AuthStep.PASSWORD, AuthStep.REGISTER)
+    ) {
         viewModel.backToPhone()
     }
 
@@ -166,10 +167,12 @@ fun AuthScreen(viewModel: AuthViewModel) {
                 } else {
                     val forward = targetState.ordinal >= initialState.ordinal
                     val slideDir = if (forward) 1 else -1
-                    (slideInHorizontally(
-                        animationSpec = tween(250, easing = MaxMotion.EaseOutQuintEasing),
-                        initialOffsetX = { full -> slideDir * full / 4 },
-                    ) + fadeIn(tween(200))) togetherWith (
+                    (
+                        slideInHorizontally(
+                            animationSpec = tween(250, easing = MaxMotion.EaseOutQuintEasing),
+                            initialOffsetX = { full -> slideDir * full / 4 },
+                        ) + fadeIn(tween(200))
+                        ) togetherWith (
                         slideOutHorizontally(
                             animationSpec = tween(220, easing = MaxMotion.EaseOutEasing),
                             targetOffsetX = { full -> -slideDir * full / 5 },
@@ -254,14 +257,22 @@ fun AuthScreen(viewModel: AuthViewModel) {
         // Slide-in country picker overlay
         AnimatedVisibility(
             visible = showCountryPicker,
-            enter = if (reducedMotion) fadeIn(tween(0)) else slideInHorizontally(
-                animationSpec = tween(240, easing = MaxMotion.EaseOutQuintEasing),
-                initialOffsetX = { it },
-            ),
-            exit = if (reducedMotion) fadeOut(tween(0)) else slideOutHorizontally(
-                animationSpec = tween(200, easing = MaxMotion.EaseOutEasing),
-                targetOffsetX = { it },
-            ),
+            enter = if (reducedMotion) {
+                fadeIn(tween(0))
+            } else {
+                slideInHorizontally(
+                    animationSpec = tween(240, easing = MaxMotion.EaseOutQuintEasing),
+                    initialOffsetX = { it },
+                )
+            },
+            exit = if (reducedMotion) {
+                fadeOut(tween(0))
+            } else {
+                slideOutHorizontally(
+                    animationSpec = tween(200, easing = MaxMotion.EaseOutEasing),
+                    targetOffsetX = { it },
+                )
+            },
         ) {
             CountryPickerOverlay(
                 selectedCountry = state.selectedCountry,
@@ -328,7 +339,8 @@ fun AuthScreen(viewModel: AuthViewModel) {
             text = {
                 Text(
                     text = if (maskedEmail != null) {
-                        "К аккаунту привязана почта $maskedEmail. Сброс пароля внутри MaxGram появится в следующих обновлениях — пока можно сбросить его в официальном клиенте MAX."
+                        "К аккаунту привязана почта $maskedEmail. Сброс пароля внутри MaxGram появится в " +
+                            "следующих обновлениях — пока можно сбросить его в официальном клиенте MAX."
                     } else {
                         "Сброс облачного пароля пока недоступен в MaxGram. Используйте официальный клиент MAX или обратитесь в поддержку."
                     },
@@ -892,7 +904,12 @@ private fun CodeStep(
 
                 Spacer(Modifier.height(14.dp))
                 TextButton(onClick = onPasteCode, enabled = !state.isLoading) {
-                    Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                    Icon(
+                        Icons.Rounded.ContentPaste,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
                     Text("Вставить код из буфера", color = colors.accent, fontSize = 14.sp)
                 }
@@ -906,7 +923,12 @@ private fun CodeStep(
                     )
                 } else {
                     TextButton(onClick = onResend, enabled = !state.isLoading) {
-                        Text("Отправить код повторно", color = colors.accent, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Отправить код повторно",
+                            color = colors.accent,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
 
@@ -921,7 +943,12 @@ private fun CodeStep(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Rounded.WifiOff, contentDescription = null, tint = colors.destructiveText, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Rounded.WifiOff,
+                            contentDescription = null,
+                            tint = colors.destructiveText,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Text(
                             text = "Соединение потеряно. Нажмите для повтора",
                             color = colors.destructiveText,
@@ -1030,7 +1057,12 @@ private fun PasswordStep(
                     .background(colors.accent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Lock, contentDescription = null, tint = colors.accent, modifier = Modifier.size(34.dp))
+                Icon(
+                    Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(34.dp)
+                )
             }
             Spacer(Modifier.height(20.dp))
             Text(
@@ -1099,7 +1131,12 @@ private fun PasswordStep(
             if (state.isOfflineDuringVerification) {
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = onRetryConnection) {
-                    Icon(Icons.Rounded.WifiOff, contentDescription = null, tint = colors.destructiveText, modifier = Modifier.size(16.dp))
+                    Icon(
+                        Icons.Rounded.WifiOff,
+                        contentDescription = null,
+                        tint = colors.destructiveText,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
                     Text("Нет соединения. Повторить", color = colors.destructiveText, fontSize = 13.5.sp)
                 }

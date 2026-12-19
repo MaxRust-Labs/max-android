@@ -118,7 +118,9 @@ fun TelegramDialogRow(
         !chat.lastMessageMediaThumbUrl.isNullOrBlank()
     val thumbSizePx = remember(density) { with(density) { 18.dp.roundToPx() } }
     val thumbRequest = remember(chat.lastMessageMediaThumbUrl, showMediaThumb, thumbSizePx, context) {
-        if (!showMediaThumb) null else {
+        if (!showMediaThumb) {
+            null
+        } else {
             ImageRequest.Builder(context)
                 .data(chat.lastMessageMediaThumbUrl)
                 .size(thumbSizePx)

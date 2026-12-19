@@ -61,7 +61,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -222,7 +221,13 @@ fun TelegramPhoneKeypad(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 row.forEachIndexed { colIdx, (digit, letters) ->
-                    val shape = keypadButtonShape(isTop = rowIdx == 0, isLeft = colIdx == 0, isRight = colIdx == 2, isBottom = false)
+                    val shape =
+                        keypadButtonShape(
+                            isTop = rowIdx == 0,
+                            isLeft = colIdx == 0,
+                            isRight = colIdx == 2,
+                            isBottom = false
+                        )
                     KeypadDigitKey(
                         digit = digit,
                         letters = letters,
@@ -605,7 +610,10 @@ fun TelegramCodeInputRow(
             )
             val digitScale by animateFloatAsState(
                 targetValue = if (ch.isNotEmpty()) 1f else 0.6f,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
+                animationSpec = spring(
+                    stiffness = Spring.StiffnessMediumLow,
+                    dampingRatio = Spring.DampingRatioMediumBouncy
+                ),
                 label = "digit_scale_$i",
             )
 

@@ -118,7 +118,7 @@ internal fun formatScreenSpec(densityDpi: Int, widthPx: Int, heightPx: Int): Str
     val safeDpi = densityDpi.coerceAtLeast(120)
     val safeW = widthPx.coerceAtLeast(320)
     val safeH = heightPx.coerceAtLeast(480)
-    return "${safeDpi}dpi ${safeDpi}dpi ${safeW}x${safeH}"
+    return "${safeDpi}dpi ${safeDpi}dpi ${safeW}x$safeH"
 }
 
 internal fun resolveResourceProfile(isLowRamDevice: Boolean): ResourceProfileDto =

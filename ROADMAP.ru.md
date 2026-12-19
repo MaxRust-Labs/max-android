@@ -6,6 +6,8 @@
 
 ## Текущий цикл · [0.4.0](docs/roadmap/0.4.0.ru.md)
 
+Сборка в разработке · Android 0.4.0 (`versionCode = 16`) · MaxRust 0.11.0 (`2a4a90b`).
+
 Android 0.3.0 (`versionCode = 9`) · MaxRust `v0.3.0` (`ae7f7d1`) завершён (см. [CHANGELOG.md](CHANGELOG.md)). Следующий цикл: [0.4.0](docs/roadmap/0.4.0.ru.md). [MaxRust](https://github.com/MaxRust-Labs/max-rust/blob/main/ROADMAP.ru.md)
 
 MaxGram выпускается независимо. Для изменений интерфейса, навигации и локального состояния оставляем тег SDK и Cargo.lock без изменений. Если метод уже есть в Rust, достаточно доработать мост в max-android и заново собрать Kotlin bindings и .so из одной ревизии. Новый тег MaxRust нужен только при подтверждённом пробеле или дефекте в самой библиотеке, если подходящего тега ещё нет.

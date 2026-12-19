@@ -60,6 +60,7 @@ class GlassBackdropState(
 ) {
     var rootOriginX: Float = 0f
     var rootOriginY: Float = 0f
+
     @Volatile var hasContent: Boolean = false
 }
 

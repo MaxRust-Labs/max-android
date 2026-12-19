@@ -27,13 +27,16 @@ def install(directory):
             raise RuntimeError(f"Unexpected checksum for {jar}")
 
 
-def findings(root, tools, report):
-    result = subprocess.run([
+def findings(root, tools, report, config=None):
+    command = [
         "java", "-jar", str(tools / "detekt-cli.jar"),
         "--plugins", str(tools / "detekt-formatting.jar"),
         "--input", "app/src,app/build.gradle.kts,build.gradle.kts,settings.gradle.kts",
         "--build-upon-default-config", "--base-path", ".", "--report", f"xml:{report}",
-    ], cwd=root, stdout=subprocess.DEVNULL)
+    ]
+    if config is not None and config.exists():
+        command.extend(["--config", str(config)])
+    result = subprocess.run(command, cwd=root, stdout=subprocess.DEVNULL)
     # Detekt exits 2 on findings, other nonzero codes indicate a tool failure.
     if result.returncode not in (0, 2):
         result.check_returncode()
@@ -62,6 +65,7 @@ def parse_report(root, report):
 
 def main(base):
     tools = Path("build/tools").resolve()
+    config = Path("config/detekt/detekt.yml").resolve()
     install(tools)
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -71,8 +75,8 @@ def main(base):
                        check=True)
         with zipfile.ZipFile(archive) as source:
             source.extractall(folder / "base")
-        old, _ = findings(folder / "base", tools, folder / "old.xml")
-        current, locations = findings(Path.cwd(), tools, folder / "current.xml")
+        old, _ = findings(folder / "base", tools, folder / "old.xml", config)
+        current, locations = findings(Path.cwd(), tools, folder / "current.xml", config)
         added = current - old
         for key in added:
             path, rule, message, _ = key

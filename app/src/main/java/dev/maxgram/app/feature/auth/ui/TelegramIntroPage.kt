@@ -281,8 +281,16 @@ private fun ThemeMorphButton(
                 drawCircle(color = bgColor, radius = br, center = Offset(bx, by))
                 val starAlpha = ((progress - 0.4f) / 0.6f).coerceIn(0f, 1f)
                 if (starAlpha > 0f) {
-                    drawCircle(color = tint.copy(alpha = starAlpha), radius = 1.6.dp.toPx(), center = Offset(cx + 5.dp.toPx(), cy - 5.dp.toPx()))
-                    drawCircle(color = tint.copy(alpha = starAlpha), radius = 1.1.dp.toPx(), center = Offset(cx + 9.5.dp.toPx(), cy - 1.5.dp.toPx()))
+                    drawCircle(
+                        color = tint.copy(alpha = starAlpha),
+                        radius = 1.6.dp.toPx(),
+                        center = Offset(cx + 5.dp.toPx(), cy - 5.dp.toPx())
+                    )
+                    drawCircle(
+                        color = tint.copy(alpha = starAlpha),
+                        radius = 1.1.dp.toPx(),
+                        center = Offset(cx + 9.5.dp.toPx(), cy - 1.5.dp.toPx())
+                    )
                 }
             }
         }

@@ -464,7 +464,10 @@ class AuthViewModel(
         val password = state.password
         if (password.isEmpty()) {
             _uiState.update {
-                it.copy(error = "Р’РІРµРґРёС‚Рµ РѕР±Р»Р°С‡РЅС‹Р№ РїР°СЂРѕР»СЊ", passwordErrorSeq = it.passwordErrorSeq + 1)
+                it.copy(
+                    error = "Р’РІРµРґРёС‚Рµ РѕР±Р»Р°С‡РЅС‹Р№ РїР°СЂРѕР»СЊ",
+                    passwordErrorSeq = it.passwordErrorSeq + 1
+                )
             }
             return
         }

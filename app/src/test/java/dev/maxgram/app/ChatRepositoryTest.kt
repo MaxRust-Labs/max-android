@@ -52,7 +52,8 @@ class ChatRepositoryTest {
         repository.setSnapshot(listOf(chat(1L)))
         repository.applyChatUpdated(chat(1L, unread = 7))
         val revision = repository.orderRevision.value
-        val folder = FolderDto("work", "Work", null, 1, listOf(1L), emptyList(), emptyList(), emptyList(), false, emptyList())
+        val folder =
+            FolderDto("work", "Work", null, 1, listOf(1L), emptyList(), emptyList(), emptyList(), false, emptyList())
         repository.applyFolders(listOf(folder))
         assertEquals(listOf(folder), repository.folders.value)
         assertEquals(7, repository.chats.value.single().unreadCount)
@@ -122,7 +123,10 @@ class ChatRepositoryTest {
             override fun onConnectionChanged(state: ConnectionStateDto) {}
             override suspend fun onLoggedIn(userId: Long, displayName: String) {}
             override suspend fun onRefreshChatsAndFolders() { fullRefreshes++ }
-            override suspend fun onChatUpdated(chat: ChatDto) { targetedUpdates++; repo.applyChatUpdated(chat) }
+            override suspend fun onChatUpdated(chat: ChatDto) {
+                targetedUpdates++
+                repo.applyChatUpdated(chat)
+            }
             override fun onTyping(chatId: Long, label: String?) {}
             override fun onSessionExpired() {}
             override suspend fun onLagged(skipped: Long) {}

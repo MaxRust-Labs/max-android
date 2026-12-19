@@ -89,13 +89,16 @@ class AuthPreviewActivity : ComponentActivity() {
 
         override suspend fun verifyAuthPassword(password: String): AuthStateDto {
             delay(350)
-            if (password == "bad") throw IllegalArgumentException("Неверный облачный пароль")
+            require(password != "bad") { "Неверный облачный пароль" }
             return AuthStateDto.LoggedIn(userId = 1001L, displayName = "Степан")
         }
 
         override suspend fun confirmRegistration(firstName: String, lastName: String?): AuthStateDto {
             delay(350)
-            return AuthStateDto.LoggedIn(userId = 1001L, displayName = listOfNotNull(firstName, lastName).joinToString(" "))
+            return AuthStateDto.LoggedIn(
+                userId = 1001L,
+                displayName = listOfNotNull(firstName, lastName).joinToString(" ")
+            )
         }
 
         override suspend fun importSessionJson(json: String) {

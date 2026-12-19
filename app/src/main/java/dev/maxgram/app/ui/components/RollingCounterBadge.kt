@@ -24,7 +24,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
-import androidx.compose.ui.unit.dp
 import dev.maxgram.app.ui.theme.MaxDimens
 import dev.maxgram.app.ui.theme.MaxMotion
 import dev.maxgram.app.ui.theme.MaxTypographyTokens
@@ -72,12 +71,16 @@ fun RollingCounterBadge(
                 targetState = count,
                 transitionSpec = {
                     val up = targetState >= initialState
-                    (slideInVertically(tween(210, easing = MaxMotion.EaseOutQuintEasing)) { h ->
-                        if (up) h / 2 else -h / 2
-                    } + fadeIn(tween(170))) togetherWith
-                        (slideOutVertically(tween(180, easing = MaxMotion.EaseOutEasing)) { h ->
-                            if (up) -h / 2 else h / 2
-                        } + fadeOut(tween(140))) using
+                    (
+                        slideInVertically(tween(210, easing = MaxMotion.EaseOutQuintEasing)) { h ->
+                            if (up) h / 2 else -h / 2
+                        } + fadeIn(tween(170))
+                        ) togetherWith
+                        (
+                            slideOutVertically(tween(180, easing = MaxMotion.EaseOutEasing)) { h ->
+                                if (up) -h / 2 else h / 2
+                            } + fadeOut(tween(140))
+                            ) using
                         SizeTransform(clip = false)
                 },
                 label = "rolling_counter",

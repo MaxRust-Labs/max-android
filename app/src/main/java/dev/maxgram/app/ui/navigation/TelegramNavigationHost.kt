@@ -227,7 +227,9 @@ fun TelegramNavigationHost(
                     },
             )
 
-            PredictiveBackHandler(enabled = activeChat != null && !isClosing) { progressFlow: Flow<androidx.activity.BackEventCompat> ->
+            PredictiveBackHandler(
+                enabled = activeChat != null && !isClosing
+            ) { progressFlow: Flow<androidx.activity.BackEventCompat> ->
                 try {
                     progressFlow.collect { event ->
                         val eased = standardDecelerate.getInterpolation(event.progress.coerceIn(0f, 1f))

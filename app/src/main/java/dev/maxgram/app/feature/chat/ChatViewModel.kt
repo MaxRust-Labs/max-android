@@ -96,6 +96,7 @@ class ChatViewModel(
     private var previousGroupingMetas: List<MessageGroupMeta> = emptyList()
     private var lastReadingOlderFlag: Boolean? = null
     private var lastSavedAnchorIdx: Int = -1
+
     @Volatile private var highestVisibleChronoIndex = -1
 
     private val readMarkerGate = ReadMarkerGate(
@@ -278,7 +279,12 @@ class ChatViewModel(
 
     fun openLatestFromSearch() {
         _uiState.update {
-            it.copy(searchTargetId = null, searchItems = emptyList(), reversedSearchItems = emptyList(), loadingSearch = false)
+            it.copy(
+                searchTargetId = null,
+                searchItems = emptyList(),
+                reversedSearchItems = emptyList(),
+                loadingSearch = false
+            )
         }
         loadInitial()
     }

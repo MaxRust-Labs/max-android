@@ -18,10 +18,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -575,7 +575,9 @@ private fun PreviewMessageRow(
                     bottom = 6.dp,
                 ),
         ) {
-            if (!msg.isOutgoing && showAuthor && meta.isFirstInGroup && msg.senderId != 0L && msg.senderName.isNotBlank() && msg.senderName != "User 0") {
+            val showSender = !msg.isOutgoing && showAuthor && meta.isFirstInGroup &&
+                msg.senderId != 0L && msg.senderName.isNotBlank() && msg.senderName != "User 0"
+            if (showSender) {
                 Text(
                     text = msg.senderName,
                     color = authorColor,
@@ -647,8 +649,19 @@ private fun PreviewMessageRow(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier.padding(bottom = 2.dp),
                         ) {
-                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = metaColor, modifier = Modifier.size(14.dp))
-                            Text(att.badge, color = metaColor, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Icon(
+                                Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = metaColor,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                att.badge,
+                                color = metaColor,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                     att.attachType == "PHOTO" -> {
@@ -674,7 +687,12 @@ private fun PreviewMessageRow(
                             )
                             Spacer(Modifier.height(3.dp))
                         } else {
-                            Text("Фото", color = metaColor, fontSize = 13.sp, modifier = Modifier.padding(bottom = 2.dp))
+                            Text(
+                                "Фото",
+                                color = metaColor,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
                         }
                     }
                     att.attachType == "FILE" -> {
@@ -686,7 +704,12 @@ private fun PreviewMessageRow(
                                 .background(Color.Black.copy(alpha = 0.12f))
                                 .padding(horizontal = 7.dp, vertical = 4.dp),
                         ) {
-                            Icon(Icons.Rounded.Description, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Rounded.Description,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
                                 text = att.name ?: att.badge,
                                 color = colors.primaryText,

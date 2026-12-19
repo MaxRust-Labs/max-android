@@ -81,4 +81,23 @@ class ChatListTabsTest {
         assertEquals(listOf(1L), lists["bots"]?.map { it.id })
         assertEquals(listOf(2L), lists["muted"]?.map { it.id })
     }
+
+    @Test
+    fun serverPinsRespectFolderOrderAndExclusions() {
+        val chats = listOf(chat(1L, "CHAT"), chat(2L, "CHAT"), chat(3L, "CHAT"))
+        val all = FolderDto(
+            "all.chat.folder", "All", null, 0, emptyList(), listOf(2L), emptyList(), emptyList(), false, listOf(3L),
+        )
+        val (tabs, rows) = ChatListViewModel.computeTabsAndLists(chats, listOf(all), emptyList())
+        assertEquals(listOf(all.id), tabs.map { it.id })
+        assertEquals(listOf(3L, 1L), rows.getValue(all.id).map { it.id })
+    }
+
+    @Test
+    fun localSearchMatchesAllWordsAcrossNameAndSubtitle() {
+        val chats = listOf(chat(1L, "CHAT", subtitle = "Семья"), chat(2L, "CHAT"))
+        val result = ChatListViewModel.searchChats(chats, "  семья   CHAT ")
+        assertEquals(listOf(1L), result.map { it.id })
+        assertEquals(chats, ChatListViewModel.searchChats(chats, "  "))
+    }
 }
