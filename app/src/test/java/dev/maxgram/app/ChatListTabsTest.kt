@@ -34,6 +34,10 @@ class ChatListTabsTest {
         isService = false,
         typingLabel = null,
         partnerId = null,
+        isBot = false,
+        isOfficial = false,
+        lastMessageAttachType = null,
+        lastMessageMediaThumbUrl = null,
     )
 
     @Test
@@ -44,9 +48,9 @@ class ChatListTabsTest {
             chat(3L, "CHANNEL", unread = 1),
         )
         val serverFolders = listOf(
-            FolderDto("all.chat.folder", "Все", null, 2, emptyList(), emptyList(), emptyList(), emptyList(), false),
-            FolderDto("new", "Новые", null, 2, emptyList(), emptyList(), listOf(0), emptyList(), false),
-            FolderDto("chan", "Каналы", null, 1, emptyList(), emptyList(), listOf(2), emptyList(), false),
+            FolderDto("all.chat.folder", "Все", null, 2, emptyList(), emptyList(), emptyList(), emptyList(), false, emptyList()),
+            FolderDto("new", "Новые", null, 2, emptyList(), emptyList(), listOf(0), emptyList(), false, emptyList()),
+            FolderDto("chan", "Каналы", null, 1, emptyList(), emptyList(), listOf(2), emptyList(), false, emptyList()),
         )
 
         val (tabs, lists) = ChatListViewModel.computeTabsAndLists(chats, serverFolders, emptyList())
@@ -64,7 +68,7 @@ class ChatListTabsTest {
             chat(3L, "DIALOG", unread = 0),
         )
         val serverFolders = listOf(
-            FolderDto("all", "Все", null, 1, emptyList(), emptyList(), emptyList(), emptyList(), false),
+            FolderDto("all", "Все", null, 1, emptyList(), emptyList(), emptyList(), emptyList(), false, emptyList()),
         )
         val custom = listOf(
             CustomChatTab("bots", "Боты", chatTypes = setOf("BOT")),
@@ -76,5 +80,24 @@ class ChatListTabsTest {
         assertTrue(tabs[1].isCustom)
         assertEquals(listOf(1L), lists["bots"]?.map { it.id })
         assertEquals(listOf(2L), lists["muted"]?.map { it.id })
+    }
+
+    @Test
+    fun serverPinsRespectFolderOrderAndExclusions() {
+        val chats = listOf(chat(1L, "CHAT"), chat(2L, "CHAT"), chat(3L, "CHAT"))
+        val all = FolderDto(
+            "all.chat.folder", "All", null, 0, emptyList(), listOf(2L), emptyList(), emptyList(), false, listOf(3L),
+        )
+        val (tabs, rows) = ChatListViewModel.computeTabsAndLists(chats, listOf(all), emptyList())
+        assertEquals(listOf(all.id), tabs.map { it.id })
+        assertEquals(listOf(3L, 1L), rows.getValue(all.id).map { it.id })
+    }
+
+    @Test
+    fun localSearchMatchesAllWordsAcrossNameAndSubtitle() {
+        val chats = listOf(chat(1L, "CHAT", subtitle = "Семья"), chat(2L, "CHAT"))
+        val result = ChatListViewModel.searchChats(chats, "  семья   CHAT ")
+        assertEquals(listOf(1L), result.map { it.id })
+        assertEquals(chats, ChatListViewModel.searchChats(chats, "  "))
     }
 }

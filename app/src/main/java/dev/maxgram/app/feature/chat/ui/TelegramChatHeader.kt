@@ -1,19 +1,21 @@
 package dev.maxgram.app.feature.chat.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -99,6 +101,7 @@ fun TelegramChatHeader(
                     size = avatarSize,
                     isOnline = isOnline,
                     isSavedMessages = isSavedMessages,
+                    borderColor = colors.surfaceBar,
                 )
 
                 Spacer(Modifier.width(gapToText))
@@ -107,7 +110,7 @@ fun TelegramChatHeader(
                     Text(
                         text = title,
                         fontSize = MaxTypographyTokens.chatHeaderTitle,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         color = colors.primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -134,43 +137,56 @@ fun TelegramChatHeader(
                 }
             }
 
-            if (isGhostActive && onMarkReadManually != null) {
+            AnimatedVisibility(visible = isGhostActive && onMarkReadManually != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.accent.copy(alpha = 0.14f))
-                        .padding(horizontal = 14.dp, vertical = 5.dp),
+                        .background(colors.accent.copy(alpha = 0.12f))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = "👻 Призрак активен",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.accent,
-                    )
-                    Text(
-                        text = "Отметить прочитанным",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.accent,
-                        modifier = Modifier.clickable(onClick = onMarkReadManually),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = "Режим призрака активен",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.accent,
+                        )
+                    }
+                    if (onMarkReadManually != null) {
+                        Text(
+                            text = "Прочитать",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.accent,
+                            modifier = Modifier.clickable(onClick = onMarkReadManually),
+                        )
+                    }
                 }
             }
 
-            if (!syncError.isNullOrBlank()) {
+            AnimatedVisibility(visible = !syncError.isNullOrBlank()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.antiDeleteBorder.copy(alpha = 0.14f))
+                        .background(colors.destructiveText.copy(alpha = 0.12f))
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = syncError,
+                        text = syncError.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.antiDeleteBorder,
+                        color = colors.destructiveText,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -185,15 +201,15 @@ fun TelegramChatHeader(
                         )
                     }
                     if (onDismissSyncError != null) {
-                        Box(
-                            modifier = Modifier
-                                .clickable(onClick = onDismissSyncError)
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        IconButton(
+                            onClick = onDismissSyncError,
+                            modifier = Modifier.size(28.dp),
                         ) {
-                            Text(
-                                text = "✕",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.antiDeleteBorder,
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Скрыть",
+                                tint = colors.destructiveText,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }

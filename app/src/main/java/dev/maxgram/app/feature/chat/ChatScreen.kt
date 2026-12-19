@@ -18,7 +18,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,7 +30,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,7 +41,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.rounded.BrokenImage
@@ -63,7 +60,6 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,6 +77,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,23 +97,24 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -124,14 +122,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import coil3.request.crossfade
 import dev.maxgram.app.core.rust.stableMessageKey
 import dev.maxgram.app.core.rust.uniffi.MessageDto
 import dev.maxgram.app.feature.chat.ui.TelegramChatHeader
 import dev.maxgram.app.feature.chat.ui.TelegramComposer
 import dev.maxgram.app.feature.chat.ui.TelegramDatePill
+import dev.maxgram.app.feature.chat.ui.TelegramServicePill
 import dev.maxgram.app.feature.chat.ui.TextMessageEnterOverlay
-import dev.maxgram.app.feature.chat.ui.canPlaceTimeInline
 import dev.maxgram.app.feature.chat.ui.telegramBubbleShape
 import dev.maxgram.app.ui.components.MaxAvatar
 import dev.maxgram.app.ui.theme.LocalMaxColors
@@ -245,7 +242,7 @@ fun ChatScreen(
             }
     }
 
-    val reversedItems = remember(displayedItems) { displayedItems.asReversed() }
+    val reversedItems = if (inSearchContext) state.reversedSearchItems else state.reversedItems
 
     Scaffold(
         containerColor = colors.chatBackground,
@@ -356,11 +353,12 @@ fun ChatScreen(
         },
         bottomBar = {
             if (!inSearchContext) {
+                val composerState by viewModel.composerState.collectAsStateWithLifecycle()
                 TelegramComposer(
-                    text = state.composerText,
-                    replyingTo = state.replyingTo,
-                    editingMessage = state.editingMessage,
-                    isSending = state.isSending,
+                    text = composerState.composerText,
+                    replyingTo = composerState.replyingTo,
+                    editingMessage = composerState.editingMessage,
+                    isSending = composerState.isSending,
                     stripExif = state.settings.stripExif,
                     onTextChanged = viewModel::onComposerTextChanged,
                     onCancelReplyOrEdit = viewModel::cancelReplyOrEdit,
@@ -394,7 +392,6 @@ fun ChatScreen(
                     color = colors.accent,
                 )
             } else if (!inSearchContext || searchIndex != null) {
-                val sharedTextMeasurer = rememberTextMeasurer()
                 LazyColumn(
                     state = listState,
                     reverseLayout = true,
@@ -421,7 +418,6 @@ fun ChatScreen(
                             isGroupChat = state.chat?.chatType == "CHAT",
                             interactive = !inSearchContext,
                             selectedSearchHit = searchTarget == item.message.id,
-                            textMeasurer = sharedTextMeasurer,
                             hiddenForEnterTransition = isAnimatingTarget,
                             onMeasureEnterTarget = if (isAnimatingTarget) {
                                 { rect -> targetEnterBounds = rect }
@@ -448,7 +444,12 @@ fun ChatScreen(
                         }
                     }
                 }
-                if (!inSearchContext && (listState.firstVisibleItemIndex > 4 || state.hasMoreNewer || state.deferredCount > 0)) {
+                val showScrollToBottom by remember(inSearchContext, state.hasMoreNewer, state.deferredCount) {
+                    derivedStateOf {
+                        !inSearchContext && (listState.firstVisibleItemIndex > 4 || state.hasMoreNewer || state.deferredCount > 0)
+                    }
+                }
+                if (showScrollToBottom) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -766,6 +767,7 @@ fun ChatScreen(
     }
 
     forwardTargetMessage?.let { msg ->
+        val forwardChats by viewModel.allChats.collectAsStateWithLifecycle()
         AlertDialog(
             onDismissRequest = { forwardTargetMessage = null },
             containerColor = colors.surfaceBar,
@@ -789,7 +791,7 @@ fun ChatScreen(
                     }
                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(vertical = 8.dp))
                     LazyColumn(modifier = Modifier.height(260.dp)) {
-                        itemsIndexed(state.allChats) { _, targetChat ->
+                        itemsIndexed(forwardChats) { _, targetChat ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -910,11 +912,24 @@ internal fun MessageBubbleRow(
     onReactionClick: (String) -> Unit,
 ) {
     val msg = item.message
+    val controlOnlyText = remember(msg.text, msg.decryptedText, msg.attaches) {
+        val hasBody = !(msg.decryptedText ?: msg.text).isNullOrBlank()
+        if (!hasBody && msg.attaches.isNotEmpty() && msg.attaches.all { it.attachType == "CONTROL" }) {
+            val raw = msg.attaches.joinToString(" · ") { it.badge.trim() }
+                .removePrefix("[").removeSuffix("]").trim()
+            if (raw.isNotEmpty()) raw else null
+        } else {
+            null
+        }
+    }
+    if (controlOnlyText != null) {
+        TelegramServicePill(text = controlOnlyText)
+        return
+    }
     val hasServerId = hasServerMessageId(msg.id)
     val meta = item.meta
     val colors = LocalMaxColors.current
     val density = LocalDensity.current
-    val resolvedTextMeasurer = textMeasurer ?: rememberTextMeasurer()
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val offsetX = remember { Animatable(0f) }
@@ -971,7 +986,7 @@ internal fun MessageBubbleRow(
                 )
             },
     ) {
-        if (hasServerId && offsetX.value < -18f) {
+        if (hasServerId) {
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.Reply,
                 contentDescription = null,
@@ -979,14 +994,17 @@ internal fun MessageBubbleRow(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 10.dp)
-                    .size(22.dp),
+                    .size(22.dp)
+                    .graphicsLayer {
+                        alpha = ((-offsetX.value - 18f) / 40f).coerceIn(0f, 1f)
+                    },
             )
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) },
+                .graphicsLayer { translationX = offsetX.value },
             horizontalAlignment = if (msg.isOutgoing) Alignment.End else Alignment.Start,
         ) {
             val antiDeleteModifier = if (msg.deletedRemotelyAt != null) {
@@ -1133,12 +1151,15 @@ internal fun MessageBubbleRow(
                                 var loadFailed by remember(url) { mutableStateOf(false) }
                                 var retryTick by remember(url) { mutableStateOf(0) }
                                 val context = LocalContext.current
-                                val photoReq = remember(url, retryTick, context) {
+                                val density = LocalDensity.current
+                                val maxPhotoPx = remember(density) { with(density) { 260.dp.roundToPx() } }
+                                val photoReq = remember(url, retryTick, maxPhotoPx, context) {
                                     ImageRequest.Builder(context)
                                         .data(url)
+                                        .size(maxPhotoPx, maxPhotoPx)
                                         .memoryCacheKey(url)
                                         .diskCacheKey(url)
-                                        .crossfade(true)
+                                        .placeholderMemoryCacheKey(url)
                                         .build()
                                 }
                                 if (loadFailed) {
@@ -1266,16 +1287,21 @@ internal fun MessageBubbleRow(
                 }
 
                 val displayBody = msg.decryptedText ?: msg.text
-                val timeLabel = formatClockTime(msg.timeMs)
-                val bodyStyle = TextStyle(
-                    fontSize = MaxTypographyTokens.messageBody,
-                    lineHeight = 20.sp,
-                    color = colors.primaryText,
-                )
-                val timeStyle = TextStyle(
-                    fontSize = MaxTypographyTokens.messageTime,
-                    color = if (msg.isOutgoing) colors.outgoingMetaText else colors.secondaryText,
-                )
+                val timeLabel = remember(msg.timeMs) { formatClockTime(msg.timeMs) }
+                val bodyStyle = remember(colors.primaryText) {
+                    TextStyle(
+                        fontSize = MaxTypographyTokens.messageBody,
+                        lineHeight = 20.sp,
+                        color = colors.primaryText,
+                    )
+                }
+                val timeColor = if (msg.isOutgoing) colors.outgoingMetaText else colors.secondaryText
+                val timeStyle = remember(timeColor) {
+                    TextStyle(
+                        fontSize = MaxTypographyTokens.messageTime,
+                        color = timeColor,
+                    )
+                }
 
                 val metaRowContent: @Composable () -> Unit = {
                     Row(
@@ -1335,53 +1361,63 @@ internal fun MessageBubbleRow(
 
                 if (displayBody.isNotBlank()) {
                     val hasExtraMeta = msg.isE2ee || msg.deletedRemotelyAt != null || msg.editCount > 0 || msg.isEdited
-                    BoxWithConstraints {
-                        val maxTextW = constraints.maxWidth
-                        val bodyLayout = resolvedTextMeasurer.measure(
-                            text = displayBody,
-                            style = bodyStyle,
-                            constraints = Constraints(maxWidth = maxTextW),
-                        )
-                        val timeLayout = resolvedTextMeasurer.measure(text = timeLabel, style = timeStyle)
-                        val lastLineIdx = (bodyLayout.lineCount - 1).coerceAtLeast(0)
-                        val lastLineW = if (bodyLayout.lineCount > 0) {
-                            bodyLayout.getLineRight(lastLineIdx) - bodyLayout.getLineLeft(lastLineIdx)
+                    var bodyLayoutResult by remember(displayBody) { mutableStateOf<TextLayoutResult?>(null) }
+                    val inlineGapPx = remember(density) { with(density) { 8.dp.roundToPx() } }
+                    val stackedGapPx = remember(density) { with(density) { 2.dp.roundToPx() } }
+
+                    // Single custom Layout replaces BoxWithConstraints + double TextMeasurer.measure
+                    // (eliminates subcomposition per visible bubble in LazyColumn!).
+                    Layout(
+                        content = {
+                            Text(
+                                text = displayBody,
+                                style = bodyStyle,
+                                onTextLayout = { bodyLayoutResult = it },
+                                modifier = Modifier.layoutId("body"),
+                            )
+                            Box(modifier = Modifier.layoutId("meta")) {
+                                metaRowContent()
+                            }
+                        },
+                    ) { measurables, constraints ->
+                        val maxW = constraints.maxWidth
+                        val metaPlaceable = measurables.first { it.layoutId == "meta" }
+                            .measure(Constraints(maxWidth = maxW))
+                        val bodyPlaceable = measurables.first { it.layoutId == "body" }
+                            .measure(Constraints(maxWidth = maxW))
+
+                        val result = bodyLayoutResult
+                        val lastLineW = if (result != null && result.lineCount > 0) {
+                            val idx = result.lineCount - 1
+                            result.getLineRight(idx) - result.getLineLeft(idx)
                         } else {
-                            0f
+                            bodyPlaceable.width.toFloat()
                         }
-                        val inline = !hasExtraMeta && canPlaceTimeInline(
-                            lastLineWidthPx = lastLineW,
-                            maxContentWidthPx = maxTextW.toFloat(),
-                            timeWidthPx = timeLayout.size.width.toFloat(),
-                            isOutgoing = msg.isOutgoing,
-                            density = density,
-                        )
-                        if (inline) {
-                            Box(
-                                modifier = Modifier.widthIn(
-                                    min = with(density) {
-                                        (lastLineW + timeLayout.size.width + (if (msg.isOutgoing) 26.5.dp else 8.dp).toPx())
-                                            .coerceAtMost(maxTextW.toFloat())
-                                            .toDp()
-                                    },
-                                ),
-                            ) {
-                                Text(
-                                    text = displayBody,
-                                    style = bodyStyle,
-                                    modifier = Modifier.padding(bottom = 1.dp),
+                        val fitsInline = !hasExtraMeta &&
+                            (lastLineW + inlineGapPx + metaPlaceable.width <= maxW)
+
+                        if (fitsInline) {
+                            val totalW = maxOf(
+                                bodyPlaceable.width,
+                                (lastLineW.roundToInt() + inlineGapPx + metaPlaceable.width),
+                            ).coerceAtMost(maxW)
+                            val totalH = maxOf(bodyPlaceable.height, metaPlaceable.height)
+                            layout(totalW, totalH) {
+                                bodyPlaceable.placeRelative(0, 0)
+                                metaPlaceable.placeRelative(
+                                    x = (totalW - metaPlaceable.width).coerceAtLeast(0),
+                                    y = (totalH - metaPlaceable.height).coerceAtLeast(0),
                                 )
-                                Box(modifier = Modifier.align(Alignment.BottomEnd)) {
-                                    metaRowContent()
-                                }
                             }
                         } else {
-                            Column {
-                                Text(text = displayBody, style = bodyStyle)
-                                Spacer(Modifier.height(2.dp))
-                                Box(modifier = Modifier.align(Alignment.End)) {
-                                    metaRowContent()
-                                }
+                            val totalW = maxOf(bodyPlaceable.width, metaPlaceable.width).coerceAtMost(maxW)
+                            val totalH = bodyPlaceable.height + stackedGapPx + metaPlaceable.height
+                            layout(totalW, totalH) {
+                                bodyPlaceable.placeRelative(0, 0)
+                                metaPlaceable.placeRelative(
+                                    x = (totalW - metaPlaceable.width).coerceAtLeast(0),
+                                    y = bodyPlaceable.height + stackedGapPx,
+                                )
                             }
                         }
                     }

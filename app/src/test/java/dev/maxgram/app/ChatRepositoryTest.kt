@@ -40,7 +40,28 @@ class ChatRepositoryTest {
         isService = false,
         typingLabel = null,
         partnerId = id + 1000L,
+        isBot = false,
+        isOfficial = false,
+        lastMessageAttachType = null,
+        lastMessageMediaThumbUrl = null,
     )
+
+    @Test
+    fun folderUpdatesDoNotReplaceLiveChatRowsOrResetOrdering() {
+        val repository = ChatRepository { null }
+        repository.setSnapshot(listOf(chat(1L)))
+        repository.applyChatUpdated(chat(1L, unread = 7))
+        val revision = repository.orderRevision.value
+        val folder =
+            FolderDto("work", "Work", null, 1, listOf(1L), emptyList(), emptyList(), emptyList(), false, emptyList())
+        repository.applyFolders(listOf(folder))
+        assertEquals(listOf(folder), repository.folders.value)
+        assertEquals(7, repository.chats.value.single().unreadCount)
+        assertEquals(revision, repository.orderRevision.value)
+        repository.applyFolders(emptyList())
+        assertTrue(repository.folders.value.isEmpty())
+        assertEquals(revision, repository.orderRevision.value)
+    }
 
     @Test
     fun unreadIncrementFrom1To5UpdatesSingleRowWithoutReshufflingOrReloadingFolders() = runTest {
@@ -65,6 +86,7 @@ class ChatRepositoryTest {
                         filters = emptyList(),
                         options = emptyList(),
                         isHiddenForAllFolder = false,
+                        favorites = emptyList(),
                     ),
                 )
             }
@@ -101,7 +123,10 @@ class ChatRepositoryTest {
             override fun onConnectionChanged(state: ConnectionStateDto) {}
             override suspend fun onLoggedIn(userId: Long, displayName: String) {}
             override suspend fun onRefreshChatsAndFolders() { fullRefreshes++ }
-            override suspend fun onChatUpdated(chat: ChatDto) { targetedUpdates++; repo.applyChatUpdated(chat) }
+            override suspend fun onChatUpdated(chat: ChatDto) {
+                targetedUpdates++
+                repo.applyChatUpdated(chat)
+            }
             override fun onTyping(chatId: Long, label: String?) {}
             override fun onSessionExpired() {}
             override suspend fun onLagged(skipped: Long) {}

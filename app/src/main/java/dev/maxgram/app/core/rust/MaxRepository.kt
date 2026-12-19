@@ -42,6 +42,8 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
+internal val ALL_FOLDER_IDS = setOf("all.chat.folder", "all", "0")
+
 class MaxRepository(
     private val context: Context,
     private val preferences: AppPreferences,
@@ -201,7 +203,18 @@ class MaxRepository(
         }
 
         override suspend fun onRefreshFoldersOnly() {
-            chatRepository.refreshFoldersOnly()
+            val epoch = sessionEpoch
+            val uid = _myUserId.value
+            folderMutex.withLock {
+                val backend = bridge ?: return
+                if (uid == 0L || epoch != sessionEpoch || uid != _myUserId.value) return
+                val updated = backend.listFolders()
+                if (epoch == sessionEpoch && uid == _myUserId.value && bridge === backend) {
+                    chatRepository.applyFolders(
+                        updated
+                    )
+                }
+            }
         }
 
         override suspend fun onPresenceUpdated(userId: Long, isOnline: Boolean) {
@@ -248,8 +261,10 @@ class MaxRepository(
     val syncDiagnostics: StateFlow<SyncDiagnostics> = syncManager.diagnostics
 
     private val sessionMutex = Mutex()
+    private val folderMutex = Mutex()
     private val reconnectMutex = Mutex()
     private val nextCid = AtomicLong(System.currentTimeMillis() * 1000L)
+
     @Volatile private var sessionEpoch = 1L
     private var appliedConnectOptions: ClientOptionsDto? = null
 
@@ -288,14 +303,19 @@ class MaxRepository(
     init {
         initAndroidLogging()
         scope.launch {
-            preferences.settingsFlow.collect { newSettings ->
+            myUserId.collect { uid -> preferences.migrateArchive(uid) }
+        }
+        scope.launch {
+            preferences.accountSettings(myUserId).collect { newSettings ->
                 val prev = _settings.value
                 _settings.value = newSettings
                 val b = bridge
-                if (b != null && (prev.proxyUrl != newSettings.proxyUrl ||
-                        prev.preserveDeletedMessages != newSettings.preserveDeletedMessages ||
-                        prev.deviceIdMode != newSettings.deviceIdMode ||
-                        prev.customDeviceId != newSettings.customDeviceId)
+                if (b != null && (
+                        prev.proxyUrl != newSettings.proxyUrl ||
+                            prev.preserveDeletedMessages != newSettings.preserveDeletedMessages ||
+                            prev.deviceIdMode != newSettings.deviceIdMode ||
+                            prev.customDeviceId != newSettings.customDeviceId
+                        )
                 ) {
                     b.updateOptions(newSettings.toClientOptions())
                 }
@@ -313,11 +333,15 @@ class MaxRepository(
         return File(dir, "max_session.db").absolutePath
     }
 
-    private fun AppSettings.toClientOptions(): ClientOptionsDto = ClientOptionsDto(
+    private fun AppSettings.toClientOptions(webHandshake: Boolean = false): ClientOptionsDto = ClientOptionsDto(
         dbPath = dbFilePath(),
         proxyUrl = proxyUrl.trim().takeIf { it.isNotEmpty() },
         devicePreset = "",
-        userAgent = AndroidDeviceProfile.buildUserAgent(context),
+        userAgent = if (webHandshake) {
+            AndroidDeviceProfile.buildWebUserAgent()
+        } else {
+            AndroidDeviceProfile.buildUserAgent(context)
+        },
         deviceId = if (_isLoggedIn.value) null else AndroidDeviceProfile.resolveDeviceId(context, this),
         preserveDeletedMessages = preserveDeletedMessages,
         resourceProfile = AndroidDeviceProfile.autoResourceProfile(context),
@@ -358,9 +382,9 @@ class MaxRepository(
         if (!_sessionExpired.value) onAuthLoggedIn(uid, name)
     }
 
-    suspend fun connectForAuth(): AuthStateDto = sessionMutex.withLock {
+    suspend fun connectForAuth(webHandshake: Boolean = false): AuthStateDto = sessionMutex.withLock {
         val b = ensureBridge()
-        val opts = _settings.value.toClientOptions()
+        val opts = _settings.value.toClientOptions(webHandshake = webHandshake)
         b.updateOptions(opts)
         connect { b.connectForAuth(it) }.also {
             appliedConnectOptions = opts
@@ -461,6 +485,7 @@ class MaxRepository(
 
     suspend fun refreshChatsAndFolders() {
         val b = bridge ?: return
+        val epoch = sessionEpoch
         val uid = _myUserId.value
         val rawChats = b.listChats("", null).map { chat ->
             if (uid != 0L) {
@@ -468,14 +493,146 @@ class MaxRepository(
             }
             withGhostUnread(uid, chat)
         }
-        val foldersList = b.listFolders()
-        chatRepository.setSnapshot(rawChats, foldersList)
+        if (epoch != sessionEpoch || uid != _myUserId.value || bridge !== b) return
+        chatRepository.setSnapshot(rawChats)
+        folderMutex.withLock {
+            if (epoch != sessionEpoch || uid != _myUserId.value || bridge !== b) return
+            val foldersList = b.listFolders()
+            if (epoch == sessionEpoch && uid == _myUserId.value && bridge === b) {
+                chatRepository.applyFolders(
+                    foldersList
+                )
+            }
+        }
     }
 
     suspend fun filteredChats(filter: String, folderId: String?): List<ChatDto> {
         val b = bridge ?: return emptyList()
         val uid = _myUserId.value
         return b.listChats(filter, folderId).map { withGhostUnread(uid, it) }
+    }
+
+    suspend fun changeFolderMembership(folderId: String, ids: Set<Long>, add: Boolean) =
+        changeFolders("Не удалось изменить состав папки") { backend ->
+            val folder = backend.refreshFolders().first { it.id == folderId && it.id !in ALL_FOLDER_IDS }
+            val include = if (add) folder.includeIds + ids else folder.includeIds - ids
+            val exclude = if (add) folder.excludeIds - ids else folder.excludeIds + ids
+            backend.updateFolder(
+                folder.id,
+                folder.title,
+                include.distinct(),
+                exclude.distinct(),
+                folder.filters,
+                folder.emoji,
+            )
+        }
+
+    suspend fun refreshServerFolders() = changeFolders("Не удалось обновить папки") {
+        it.refreshFolders()
+    }
+
+    suspend fun setPins(ids: Set<Long>, pinned: Boolean) =
+        changeFolders("MAX не подтвердил закрепления. Обновите список папок") {
+            val result = it.setChatPins(ids.toList(), pinned)
+            val all = result.firstOrNull { folder -> folder.id in ALL_FOLDER_IDS }
+            check(all != null && ids.all { id -> (id in all.favorites) == pinned })
+            result
+        }
+
+    private val muteMutex = Mutex()
+
+    suspend fun setMuted(ids: Set<Long>, muted: Boolean): Set<Long> {
+        val epoch = sessionEpoch
+        val uid = myUserId.value
+        val backend = bridge ?: return ids
+        return muteMutex.withLock {
+            val failed = ids.toMutableSet()
+            for (id in ids) {
+                if (epoch != sessionEpoch || uid != myUserId.value || uid == 0L) break
+                try {
+                    val confirmed = backend.setChatMuted(id, muted)
+                    if (epoch != sessionEpoch || uid != myUserId.value) break
+                    chatRepository.chatsById.value[id]?.let { chat ->
+                        chatRepository.applyChatUpdated(chat.copy(isMuted = confirmed))
+                    }
+                    if (confirmed == muted) failed.remove(id)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: FfiException) {
+                    // Preserve failed selections so the user can retry just those chats.
+                }
+            }
+            if (failed.isNotEmpty() && epoch == sessionEpoch && uid == myUserId.value) {
+                syncManager.reportFolderError("Не удалось изменить уведомления для чатов: ${failed.size}")
+            }
+            failed
+        }
+    }
+
+    suspend fun updateServerFolder(
+        folderId: String,
+        title: String,
+        includeChatIds: List<Long> = emptyList(),
+        excludeChatIds: List<Long> = emptyList(),
+        filters: List<Int> = emptyList(),
+        emoji: String? = null,
+    ): Result<List<FolderDto>> = changeFolders("РќРµ СѓРґР°Р»РѕСЃСЊ СЃРѕС…СЂР°РЅРёС‚СЊ РїР°РїРєСѓ") { backend ->
+        backend.updateFolder(
+            folderId = folderId,
+            title = title,
+            includeChatIds = includeChatIds,
+            excludeChatIds = excludeChatIds,
+            filters = filters,
+            emoji = emoji,
+        )
+    }
+
+    suspend fun reorderServerFolders(folderIds: List<String>): Result<List<FolderDto>> =
+        changeFolders("РќРµ СѓРґР°Р»РѕСЃСЊ РёР·РјРµРЅРёС‚СЊ РїРѕСЂСЏРґРѕРє РїР°РїРѕРє") { it.reorderFolders(folderIds) }
+
+    suspend fun moveServerFolder(folderId: String, moveUp: Boolean) =
+        changeFolders("РќРµ СѓРґР°Р»РѕСЃСЊ РїРµСЂРµРјРµСЃС‚РёС‚СЊ РїР°РїРєСѓ") { backend ->
+            val current = folders.value
+            val ids = current.map { it.id }.toMutableList()
+            val index = ids.indexOf(folderId)
+            val target = index + if (moveUp) -1 else 1
+            if (index < 0 || target !in ids.indices) return@changeFolders current
+            java.util.Collections.swap(ids, index, target)
+            backend.reorderFolders(ids)
+        }
+
+    suspend fun deleteServerFolders(folderIds: List<String>): Result<List<FolderDto>> =
+        changeFolders("РќРµ СѓРґР°Р»РѕСЃСЊ СѓРґР°Р»РёС‚СЊ РїР°РїРєСѓ") { it.deleteFolders(folderIds) }
+
+    private suspend fun changeFolders(
+        error: String,
+        write: suspend (MaxAndroidBridge) -> List<FolderDto>,
+    ): Result<List<FolderDto>> {
+        val epoch = sessionEpoch
+        val uid = _myUserId.value
+        val backend = bridge
+        return folderMutex.withLock {
+            if (uid == 0L || epoch != sessionEpoch || uid != _myUserId.value || backend == null || bridge !== backend) {
+                return@withLock Result.failure(IllegalStateException("РќРµС‚ Р°РєС‚РёРІРЅРѕР№ СЃРµСЃСЃРёРё"))
+            }
+            try {
+                val updated = write(backend)
+                if (epoch != sessionEpoch || uid != _myUserId.value || bridge !== backend) {
+                    return@withLock Result.failure(IllegalStateException("РЎРµСЃСЃРёСЏ РёР·РјРµРЅРёР»Р°СЃСЊ"))
+                }
+                chatRepository.applyFolders(updated)
+                Result.success(updated)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (epoch == sessionEpoch && uid == _myUserId.value && bridge === backend) {
+                    syncManager.reportFolderError(
+                        error
+                    )
+                }
+                Result.failure(failure)
+            }
+        }
     }
 
     suspend fun getMessageRawJson(chatId: Long, messageId: Long): String =
@@ -494,11 +651,22 @@ class MaxRepository(
 
     suspend fun jumpToLatest(chatId: Long) = messageRepository.jumpToLatest(chatId)
 
-    suspend fun readPreviewLocal(chatId: Long, limit: Int = 12): List<MessageDto> =
+    suspend fun readPreviewLocal(chatId: Long, limit: Int = MessageRepository.DEFAULT_PREVIEW_LIMIT): List<MessageDto> =
         messageRepository.readPreviewLocal(chatId, limit)
 
-    suspend fun readPreviewRemote(chatId: Long, limit: Int = 12): List<MessageDto> =
+    suspend fun readPreviewRemote(chatId: Long, limit: Int = MessageRepository.DEFAULT_PREVIEW_LIMIT): List<MessageDto> =
         messageRepository.readPreviewRemote(chatId, limit)
+
+    suspend fun deleteChat(chatId: Long, lastEventTimeMs: Long, forAll: Boolean = false) {
+        ensureBridge().deleteChat(chatId, lastEventTimeMs, forAll)
+        val uid = _myUserId.value
+        if (uid != 0L) {
+            ghostReadStore.forget(uid, chatId)
+            draftStore.clear(uid, chatId)
+            scrollMemory.forget(uid, chatId)
+        }
+        chatRepository.removeChat(chatId)
+    }
 
     suspend fun sendTextMessage(
         chatId: Long,

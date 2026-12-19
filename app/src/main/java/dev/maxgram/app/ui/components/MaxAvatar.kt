@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,25 +18,25 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import coil3.request.crossfade
 import dev.maxgram.app.ui.theme.LocalMaxColors
-import kotlin.math.abs
 
 private val WHITESPACE_REGEX = Regex("\\s+")
 
 private val AVATAR_PALETTES = listOf(
-    Color(0xFF4BA3E3) to Color(0xFF2875B5),
-    Color(0xFF7B61FF) to Color(0xFF5336DB),
-    Color(0xFF34C759) to Color(0xFF1F9E43),
-    Color(0xFFFF8A3D) to Color(0xFFD95F16),
-    Color(0xFFE95C84) to Color(0xFFB8335B),
-    Color(0xFF2CC4B5) to Color(0xFF159488),
+    Color(0xFF56B3F5) to Color(0xFF3982C6),
+    Color(0xFF8E72F7) to Color(0xFF6049CD),
+    Color(0xFF5BC972) to Color(0xFF339A50),
+    Color(0xFFF39C4F) to Color(0xFFD67131),
+    Color(0xFFEB6B8D) to Color(0xFFC2436B),
+    Color(0xFF47C4BA) to Color(0xFF289690),
+    Color(0xFF6BA6D6) to Color(0xFF4379B0),
 )
 
 @Composable
@@ -49,16 +47,23 @@ fun MaxAvatar(
     size: Dp = 54.dp,
     isOnline: Boolean = false,
     isSavedMessages: Boolean = false,
+    borderColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMaxColors.current
     val context = LocalContext.current
-    val palette = remember(id) { AVATAR_PALETTES[abs(id.hashCode()) % AVATAR_PALETTES.size] }
-    val backgroundBrush = remember(isSavedMessages, palette, colors.accent) {
+    val density = LocalDensity.current
+    val sizePx = remember(size, density) { with(density) { size.roundToPx() }.coerceAtLeast(32) }
+    val palette = remember(id) {
+        val mixed = (id xor (id ushr 32)) * -0x61c8864680b583ebL
+        val idx = (((mixed xor (mixed ushr 32)).toInt() % AVATAR_PALETTES.size) + AVATAR_PALETTES.size) % AVATAR_PALETTES.size
+        AVATAR_PALETTES[idx]
+    }
+    val backgroundModifier = remember(isSavedMessages, palette, colors.fabPrimary) {
         if (isSavedMessages) {
-            Brush.linearGradient(listOf(colors.accent, colors.accent.copy(alpha = 0.72f)))
+            Modifier.background(colors.fabPrimary)
         } else {
-            Brush.linearGradient(listOf(palette.first, palette.second))
+            Modifier.background(Brush.linearGradient(listOf(palette.first, palette.second)))
         }
     }
     val initials = remember(title) {
@@ -70,13 +75,14 @@ fun MaxAvatar(
             .joinToString("")
             .ifEmpty { "M" }
     }
-    val imageRequest = remember(avatarUrl, context) {
+    val imageRequest = remember(avatarUrl, sizePx, context) {
         avatarUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
+                .size(sizePx)
                 .memoryCacheKey(url)
                 .diskCacheKey(url)
-                .crossfade(true)
+                .placeholderMemoryCacheKey(url)
                 .build()
         }
     }
@@ -86,15 +92,15 @@ fun MaxAvatar(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .background(backgroundBrush),
+                .then(backgroundModifier),
             contentAlignment = Alignment.Center,
         ) {
             if (isSavedMessages) {
                 Icon(
-                    imageVector = Icons.Rounded.Bookmark,
+                    imageVector = MaxIcons.BookmarkOutline,
                     contentDescription = "Избранное",
-                    tint = Color.White,
-                    modifier = Modifier.size(size * 0.48f),
+                    tint = colors.onAccent,
+                    modifier = Modifier.size(size * 0.50f),
                 )
             } else {
                 Text(
@@ -122,7 +128,7 @@ fun MaxAvatar(
                     .size(size * 0.26f)
                     .clip(CircleShape)
                     .background(colors.onlineDot)
-                    .border(2.dp, colors.surfaceBar, CircleShape),
+                    .border(2.dp, borderColor ?: colors.listBackground, CircleShape),
             )
         }
     }

@@ -183,7 +183,9 @@ class MessageRepository(
     suspend fun reconcileActiveChat(chatId: Long) = lockFor(chatId).withLock {
         val backend = backendProvider() ?: return@withLock
         val now = nowMillis()
-        val local = runCatching { backend.getMessagesLocalBeforeCursor(chatId, null, pageSize.toLong()) }.getOrDefault(emptyList())
+        val local = runCatching {
+            backend.getMessagesLocalBeforeCursor(chatId, null, pageSize.toLong())
+        }.getOrDefault(emptyList())
         val remote = runCatching { backend.fetchChatHistory(chatId, now, pageSize, 0) }.getOrDefault(emptyList())
         if (remote.isNotEmpty()) {
             recordRange(chatId, now, backward = pageSize, forward = 0, items = remote)
@@ -194,14 +196,19 @@ class MessageRepository(
         }
     }
 
-    suspend fun readPreviewLocal(chatId: Long, limit: Int = 12): List<MessageDto> {
+    suspend fun readPreviewLocal(chatId: Long, limit: Int = DEFAULT_PREVIEW_LIMIT): List<MessageDto> {
         val backend = backendProvider() ?: return emptyList()
         return backend.getMessagesLocalBeforeCursor(chatId, null, limit.toLong())
     }
 
-    suspend fun readPreviewRemote(chatId: Long, limit: Int = 12): List<MessageDto> {
+    suspend fun readPreviewRemote(chatId: Long, limit: Int = DEFAULT_PREVIEW_LIMIT): List<MessageDto> {
         val backend = backendProvider() ?: return emptyList()
-        val fetched = backend.fetchChatHistory(chatId, 0L, limit, 0)
+        val anchorMs = nowMillis()
+        // Query backwards from current time, never from epoch 0L (unopened chats would return empty).
+        val fetched = backend.fetchChatHistory(chatId, anchorMs, limit, 0)
+        if (fetched.isNotEmpty()) {
+            recordRange(chatId, anchorMs, backward = limit, forward = 0, items = fetched)
+        }
         // Merge safely without wiping an already loaded longer timeline.
         if (fetched.isNotEmpty() && _messagesByChat.value.containsKey(chatId)) {
             mergeIntoChat(chatId, fetched, trimBottomIfOverWindow = false)
@@ -342,6 +349,7 @@ class MessageRepository(
     companion object {
         const val DEFAULT_PAGE_SIZE = 50
         const val DEFAULT_MAX_WINDOW = 600
+        const val DEFAULT_PREVIEW_LIMIT = 25
     }
 }
 
@@ -392,7 +400,9 @@ internal fun mergeMessageLists(
     for (msg in existing) ingest(msg)
     for (msg in incoming) ingest(msg)
 
-    return merged.sortedWith(compareBy<MessageDto> { it.timeMs }.thenBy { it.seq }.thenBy { it.id }.thenBy { it.cid ?: 0L })
+    return merged.sortedWith(
+        compareBy<MessageDto> { it.timeMs }.thenBy { it.seq }.thenBy { it.id }.thenBy { it.cid ?: 0L }
+    )
 }
 
 private fun sendStatusRank(status: String): Int = when (status) {

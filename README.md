@@ -17,7 +17,7 @@
 An independent Android client for MAX built with **Kotlin, Jetpack Compose and Rust**. MaxGram connects directly through the MaxRust SDK and does not require MaxServer.
 
 > [!IMPORTANT]
-> **0.3.0 (debug build, `versionCode = 9`).** MaxGram is unofficial and is not affiliated with or endorsed by MAX or VK. The build below creates a debug APK, not a signed release.
+> **0.4.0 (debug build, `versionCode = 16`).** MaxGram is unofficial and is not affiliated with or endorsed by MAX or VK. The build below creates a debug APK, not a signed release.
 
 ---
 
@@ -50,7 +50,7 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. On Wind
 | [app](./app) | Android app, Compose UI and JVM tests |
 | [rust/max-android-ffi](./rust/max-android-ffi) | Rust bridge that exposes the SDK to Kotlin through UniFFI |
 | [app/build.gradle.kts](./app/build.gradle.kts) | Builds the bridge with `cargo-ndk`, generates bindings and packages the native library |
-| [MaxRust SDK](https://github.com/MaxRust-Labs/max-rust) | Mobile protocol and client runtime; currently pinned to `v0.3.0` |
+| [MaxRust SDK](https://github.com/MaxRust-Labs/max-rust) | Mobile protocol and client runtime; currently pinned to `0.11.0 @ 2a4a90b` |
 
 ## Build & Verification
 

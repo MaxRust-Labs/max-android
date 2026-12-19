@@ -6,6 +6,8 @@ Target 1:1 Telegram Android appearance, motion and gestures for comparable state
 
 ## Current cycle · [0.4.0](docs/roadmap/0.4.0.md)
 
+Development build · Android 0.4.0 (`versionCode = 16`) · MaxRust 0.11.0 (`2a4a90b`).
+
 Android 0.3.0 (`versionCode = 9`) · MaxRust `v0.3.0` (`ae7f7d1`) is complete (see [CHANGELOG.md](CHANGELOG.md)). Next cycle: [0.4.0](docs/roadmap/0.4.0.md). [MaxRust](https://github.com/MaxRust-Labs/max-rust/blob/main/ROADMAP.md)
 
 MaxGram releases independently. Keep the SDK tag and Cargo.lock unchanged for UI, navigation and local state changes. If Rust already supports the operation, extend the bridge in max-android and rebuild Kotlin bindings and .so from one revision. A new MaxRust tag is needed only for a confirmed SDK gap or defect with no suitable existing tag.
@@ -22,7 +24,7 @@ Each release links to its increments, dependencies and acceptance checks. Number
 |---|---|---|
 | 0.1.1–0.1.7 | [0.2.0](docs/roadmap/0.2.0.md) | Test client |
 | 0.2.1–0.2.6 | [0.3.0](docs/roadmap/0.3.0.md) | Reliable messaging and the core Telegram UI |
-| 0.3.1–0.3.5 | [0.4.0](docs/roadmap/0.4.0.md) | Chat list and navigation |
+| 0.3.1–0.3.6 | [0.4.0](docs/roadmap/0.4.0.md) | Telegram design system, chat list and navigation |
 | 0.4.1–0.4.6 | [0.5.0](docs/roadmap/0.5.0.md) | Conversation experience |
 | 0.5.1–0.5.5 | [0.6.0](docs/roadmap/0.6.0.md) | Photos, video and files |
 | 0.6.1–0.6.5 | [0.7.0](docs/roadmap/0.7.0.md) | Voice, video messages and stickers |

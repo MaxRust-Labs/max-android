@@ -1,6 +1,7 @@
 package dev.maxgram.app.feature.chatlist
 
 import dev.maxgram.app.core.prefs.CustomChatTab
+import dev.maxgram.app.core.rust.ALL_FOLDER_IDS
 import dev.maxgram.app.core.rust.uniffi.ChatDto
 import dev.maxgram.app.core.rust.uniffi.FolderDto
 
@@ -11,14 +12,11 @@ private const val FILTER_CHANNEL = 2
 private const val FILTER_CHAT = 3
 private const val FILTER_DIALOG = 4
 private const val FILTER_MUTED = 7
+private const val FILTER_BOT = 10
 private const val FILTER_NOT_MUTED = 11
 
 internal fun chatMatchesServerFolder(chat: ChatDto, folder: FolderDto): Boolean {
-    if (folder.id == "all" ||
-        folder.id == "0" ||
-        folder.id == "all.chat.folder" ||
-        folder.title.trim().equals("Все", ignoreCase = true)
-    ) {
+    if (folder.id in ALL_FOLDER_IDS) {
         return !folder.excludeIds.contains(chat.id)
     }
     if (folder.excludeIds.contains(chat.id)) return false
@@ -26,11 +24,12 @@ internal fun chatMatchesServerFolder(chat: ChatDto, folder: FolderDto): Boolean 
     if (folder.filters.isEmpty()) return false
 
     val typeFilters = folder.filters.filter {
-        it == FILTER_DIALOG || it == FILTER_CHAT || it == FILTER_CHANNEL
+        it == FILTER_DIALOG || it == FILTER_CHAT || it == FILTER_CHANNEL || it == FILTER_BOT
     }
     if (typeFilters.isNotEmpty()) {
         val typeOk = typeFilters.any { f ->
             when (f) {
+                FILTER_BOT -> chat.isBot
                 FILTER_DIALOG -> chat.chatType == "DIALOG"
                 FILTER_CHAT -> chat.chatType == "CHAT"
                 FILTER_CHANNEL -> chat.chatType == "CHANNEL"
@@ -57,7 +56,7 @@ internal fun chatMatchesCustomTab(chat: ChatDto, tab: CustomChatTab): Boolean {
     if (tab.chatTypes.isNotEmpty()) {
         val matchesType = tab.chatTypes.any { t ->
             when (t) {
-                "BOT" -> chat.chatType == "DIALOG" && chat.subtitle == "бот"
+                "BOT" -> chat.isBot || (chat.chatType == "DIALOG" && chat.subtitle == "бот")
                 else -> chat.chatType == t
             }
         }

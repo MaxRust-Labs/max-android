@@ -3,6 +3,10 @@ package dev.maxgram.app.core.prefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Base64
@@ -30,12 +34,28 @@ class DraftStore(
     private val lock = Any()
     private val entries = ConcurrentHashMap<String, ChatDraft>()
     private val debounceJobs = ConcurrentHashMap<String, Job>()
+    private val _draftsVersion = MutableStateFlow(0L)
+    val draftsVersion: StateFlow<Long> = _draftsVersion.asStateFlow()
 
     @Volatile
     private var loadedFromDisk = false
 
     @Volatile
     private var dirty = false
+
+    /** Returns a lightweight snapshot of non-empty drafts for [accountId] without disk I/O. */
+    fun snapshotForAccount(accountId: Long): Map<Long, ChatDraft> {
+        ensureLoaded()
+        val prefix = "$accountId:"
+        val result = HashMap<Long, ChatDraft>()
+        for ((k, v) in entries) {
+            if (k.startsWith(prefix) && v.text.isNotBlank()) {
+                val chatId = k.substring(prefix.length).toLongOrNull() ?: continue
+                result[chatId] = v
+            }
+        }
+        return result
+    }
 
     fun load(accountId: Long, chatId: Long, isE2ee: Boolean = false): ChatDraft? {
         ensureLoaded()
@@ -66,6 +86,7 @@ class DraftStore(
         if (text.isEmpty() && replyToMessageId == null) {
             if (entries.remove(k) != null) {
                 dirty = true
+                _draftsVersion.update { it + 1L }
             }
         } else {
             entries[k] = ChatDraft(
@@ -74,6 +95,7 @@ class DraftStore(
                 updatedAtMs = clockMs(),
             )
             dirty = true
+            _draftsVersion.update { it + 1L }
         }
 
         if (file == null) return
@@ -94,6 +116,7 @@ class DraftStore(
         debounceJobs.remove(k)?.cancel()
         if (entries.remove(k) != null) {
             dirty = true
+            _draftsVersion.update { it + 1L }
             flush()
         }
     }
@@ -111,6 +134,7 @@ class DraftStore(
         }
         if (changed) {
             dirty = true
+            _draftsVersion.update { it + 1L }
             flush()
         }
     }
@@ -148,6 +172,7 @@ class DraftStore(
                 }
             }
             loadedFromDisk = true
+            _draftsVersion.update { it + 1L }
         }
     }
 

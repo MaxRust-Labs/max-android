@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,7 +21,15 @@ class ChatPreviewLoaderTest {
         val loader = ChatPreviewLoader<String, String>(
             scope = this,
             loadLocal = { chat -> if (chat == "A") emptyList() else listOf("message from B") },
-            loadRemote = { withContext(NonCancellable) { oldResult.await() } },
+            loadRemote = { chat ->
+                if (chat == "A") {
+                    withContext(NonCancellable) {
+                        oldResult.await()
+                    }
+                } else {
+                    listOf("message from B")
+                }
+            },
         )
 
         loader.open("A")
@@ -66,5 +75,51 @@ class ChatPreviewLoaderTest {
         runCurrent()
 
         assertEquals(ChatPreviewState("B", listOf("message from B")), loader.state.value)
+    }
+
+    @Test
+    fun partialLocalCacheStillRefreshesFromRemote() = runTest {
+        val remoteGate = CompletableDeferred<List<String>>()
+        val loader = ChatPreviewLoader<String, String>(
+            scope = this,
+            loadLocal = { (1..25).map { "old-$it" } },
+            loadRemote = { remoteGate.await() },
+        )
+
+        loader.open("C")
+        runCurrent()
+        // Immediately shows cached messages while revalidating latest in background
+        assertEquals(25, loader.state.value.messages.size)
+        assertTrue(loader.state.value.refreshingRemote)
+        assertEquals(false, loader.state.value.loading)
+
+        remoteGate.complete(listOf("latest-21:24"))
+        runCurrent()
+        assertEquals(listOf("latest-21:24"), loader.state.value.messages)
+        assertEquals(false, loader.state.value.refreshingRemote)
+        assertNull(loader.state.value.error)
+    }
+
+    @Test
+    fun emptyCacheWithRemoteErrorSurfacesErrorAndRetryRecovers() = runTest {
+        var fail = true
+        val loader = ChatPreviewLoader<String, String>(
+            scope = this,
+            loadLocal = { emptyList() },
+            loadRemote = { chat ->
+                if (fail) error("Нет сети") else listOf("loaded-$chat")
+            },
+        )
+
+        loader.open("D")
+        runCurrent()
+        assertEquals("Нет сети", loader.state.value.error)
+        assertTrue(loader.state.value.messages.isEmpty())
+
+        fail = false
+        loader.retry()
+        runCurrent()
+        assertNull(loader.state.value.error)
+        assertEquals(listOf("loaded-D"), loader.state.value.messages)
     }
 }

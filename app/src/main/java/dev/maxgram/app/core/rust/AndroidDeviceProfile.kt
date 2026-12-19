@@ -45,6 +45,28 @@ object AndroidDeviceProfile {
         )
     }
 
+    /**
+     * Experimental browser handshake profile (matching Komet `WebClientProfile.firefoxLinux`)
+     * used only when the user explicitly opts into "Всегда отправлять SMS" after warning.
+     */
+    fun buildWebUserAgent(): UserAgentDto {
+        val lang = Locale.getDefault().language.ifBlank { "ru" }
+        val tz = TimeZone.getDefault().id.ifBlank { "Europe/Moscow" }
+        return UserAgentDto(
+            deviceType = "WEB",
+            pushDeviceType = "WEBPUSH",
+            appVersion = "26.9.6",
+            arch = "",
+            buildNumber = 0,
+            osVersion = "Linux",
+            locale = lang,
+            deviceLocale = lang,
+            deviceName = "Firefox",
+            screen = "1080x1920 1.0x",
+            timezone = tz,
+        )
+    }
+
     fun autoResourceProfile(context: Context): ResourceProfileDto {
         val am = context.getSystemService(ActivityManager::class.java)
         return resolveResourceProfile(am?.isLowRamDevice == true)
@@ -96,7 +118,7 @@ internal fun formatScreenSpec(densityDpi: Int, widthPx: Int, heightPx: Int): Str
     val safeDpi = densityDpi.coerceAtLeast(120)
     val safeW = widthPx.coerceAtLeast(320)
     val safeH = heightPx.coerceAtLeast(480)
-    return "${safeDpi}dpi ${safeDpi}dpi ${safeW}x${safeH}"
+    return "${safeDpi}dpi ${safeDpi}dpi ${safeW}x$safeH"
 }
 
 internal fun resolveResourceProfile(isLowRamDevice: Boolean): ResourceProfileDto =

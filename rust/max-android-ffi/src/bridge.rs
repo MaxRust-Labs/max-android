@@ -55,6 +55,7 @@ pub struct MaxAndroidBridge {
     options: RwLock<ClientOptionsDto>,
     sqlite: RwLock<SqliteStore>,
     client: RwLock<Option<MaxClient>>,
+    mute_state: Arc<std::sync::Mutex<std::collections::BTreeMap<i64, i64>>>,
     forwarder: RwLock<Option<JoinHandle<()>>>,
 }
 
@@ -70,6 +71,7 @@ pub async fn create_bridge(options: ClientOptionsDto) -> Result<Arc<MaxAndroidBr
         options: RwLock::new(options),
         sqlite: RwLock::new(sqlite),
         client: RwLock::new(None),
+        mute_state: Default::default(),
         forwarder: RwLock::new(None),
     }))
 }
@@ -362,8 +364,7 @@ impl MaxAndroidBridge {
 
     pub async fn refresh_folders(&self) -> Result<Vec<FolderDto>, FfiError> {
         let client = self.require_client().await?;
-        let sync = client.cache().read().unwrap().folder_sync;
-        let _ = client.folders().list(sync).await?;
+        client.folders().list(0).await?;
         Ok(self.list_folders().await)
     }
 
@@ -427,6 +428,32 @@ impl MaxAndroidBridge {
             .collect())
     }
 
+    pub async fn delete_chat(
+        &self,
+        chat_id: i64,
+        last_event_time: i64,
+        for_all: bool,
+    ) -> Result<(), FfiError> {
+        let client = self.require_client().await?;
+        let effective_last_time = if last_event_time > 0 {
+            last_event_time
+        } else {
+            client
+                .cache()
+                .read()
+                .unwrap()
+                .chats
+                .get(&chat_id)
+                .map(|c| c.sort_timestamp())
+                .unwrap_or_else(now_millis)
+        };
+        client
+            .chats()
+            .delete(chat_id, effective_last_time, for_all)
+            .await?;
+        Ok(())
+    }
+
     pub async fn get_folders_by_ids(
         &self,
         folder_ids: Vec<String>,
@@ -435,6 +462,109 @@ impl MaxAndroidBridge {
         let resp = client.folders().get_by_ids(folder_ids).await?;
         let cache = client.cache().read().unwrap();
         Ok(resp.folders.iter().map(|f| map_folder(&cache, f)).collect())
+    }
+
+    pub async fn set_chat_muted(&self, chat_id: i64, muted: bool) -> Result<bool, FfiError> {
+        let client = self.require_client().await?;
+        let until = if muted { -1 } else { 0 };
+        let reply: rmpv::Value = client
+            .raw_rpc(
+                Opcode::Config,
+                &crate::home::notification_change(chat_id, until),
+            )
+            .await?;
+        let confirmed = crate::home::mute_settings(&reply)
+            .get(&chat_id)
+            .copied()
+            .unwrap_or(until);
+        let active = self.client.read().await;
+        if active
+            .as_ref()
+            .is_none_or(|current| !Arc::ptr_eq(current.cache(), client.cache()))
+        {
+            return Err(FfiError::NotConnected {
+                detail: "Session changed".into(),
+            });
+        }
+        let mut state = self.mute_state.lock().unwrap();
+        state.insert(chat_id, confirmed);
+        if let Some(chat) = client.cache().write().unwrap().chats.get_mut(&chat_id) {
+            chat.options
+                .insert("dontDisturbUntil".into(), confirmed.into());
+        }
+        Ok(confirmed < 0 || confirmed > now_millis())
+    }
+
+    pub async fn set_chat_pins(
+        &self,
+        chat_ids: Vec<i64>,
+        pinned: bool,
+    ) -> Result<Vec<FolderDto>, FfiError> {
+        let client = self.require_client().await?;
+        let snapshot = client.folders().list(0).await?;
+        let folder = snapshot
+            .folders
+            .iter()
+            .find(|f| matches!(f.id.as_str(), "all.chat.folder" | "all" | "0"))
+            .ok_or_else(|| FfiError::Api {
+                detail: "Нет серверной папки «Все»".into(),
+            })?;
+        let request = crate::home::pin_change(folder, &chat_ids, pinned);
+        let _: rmpv::Value = client.raw_rpc(Opcode::FoldersUpdate, &request).await?;
+        self.refresh_folders().await
+    }
+
+    pub async fn update_folder(
+        &self,
+        folder_id: String,
+        title: String,
+        include_chat_ids: Vec<i64>,
+        exclude_chat_ids: Vec<i64>,
+        filters: Vec<i32>,
+        emoji: Option<String>,
+    ) -> Result<Vec<FolderDto>, FfiError> {
+        let client = self.require_client().await?;
+        let existing = client
+            .cache()
+            .read()
+            .unwrap()
+            .folders
+            .iter()
+            .find(|f| f.id == folder_id)
+            .cloned()
+            .unwrap_or_default();
+        let req = max_proto::payload::FoldersUpdateRequest {
+            id: folder_id,
+            title,
+            include: include_chat_ids,
+            exclude: exclude_chat_ids,
+            filters,
+            options: existing.options,
+            favorites: existing.favorites,
+            emoji,
+            widgets: None,
+        };
+        let _ = client.folders().update(req).await?;
+        self.refresh_folders().await
+    }
+
+    pub async fn reorder_folders(
+        &self,
+        folder_ids: Vec<String>,
+    ) -> Result<Vec<FolderDto>, FfiError> {
+        let client = self.require_client().await?;
+        let sync = client.cache().read().unwrap().folder_sync;
+        let _ = client.folders().reorder(folder_ids, Some(sync)).await?;
+        self.refresh_folders().await
+    }
+
+    pub async fn delete_folders(
+        &self,
+        folder_ids: Vec<String>,
+    ) -> Result<Vec<FolderDto>, FfiError> {
+        let client = self.require_client().await?;
+        let _ = client.folders().delete(folder_ids).await?;
+        self.refresh_folders().await
     }
 
     pub async fn get_messages_local(
@@ -544,6 +674,30 @@ impl MaxAndroidBridge {
             .history(chat_id, from_ms, backward, forward)
             .await?;
         let _ = client.contacts().resolve_missing_from_cache().await;
+        let still_missing: Vec<i64> = {
+            let cache = client.cache().read().unwrap();
+            let mut ids = std::collections::HashSet::new();
+            for m in &resp.messages {
+                if m.sender > 0
+                    && m.sender != cache.my_id
+                    && !cache.contacts.contains_key(&m.sender)
+                {
+                    ids.insert(m.sender);
+                }
+                if let Some(linked) = m.link.as_ref().and_then(|l| l.message.as_ref()) {
+                    if linked.sender > 0
+                        && linked.sender != cache.my_id
+                        && !cache.contacts.contains_key(&linked.sender)
+                    {
+                        ids.insert(linked.sender);
+                    }
+                }
+            }
+            ids.into_iter().take(100).collect()
+        };
+        if !still_missing.is_empty() {
+            let _ = client.contacts().get(&still_missing).await;
+        }
         let cache = client.cache().read().unwrap();
         let mut msgs = resp.messages;
         msgs.sort_by(|a, b| a.time.cmp(&b.time).then_with(|| a.id.cmp(&b.id)));
@@ -1086,10 +1240,11 @@ impl MaxAndroidBridge {
     }
 
     async fn install_client(&self, client: MaxClient, listener: Box<dyn MaxEventListener>) {
+        let mute_state = self.mute_state.clone();
+        mute_state.lock().unwrap().clear();
         let mut rx = client.subscribe();
         let client_for_loop = client.clone();
         let preserve = self.options.read().await.preserve_deleted_messages;
-        let sqlite = self.sqlite.read().await.clone();
 
         let handle = tokio::spawn(async move {
             let listener: Arc<dyn MaxEventListener> = Arc::from(listener);
@@ -1101,7 +1256,18 @@ impl MaxAndroidBridge {
                                 state: state.into(),
                             });
                         }
-                        Update::LoggedIn(_) => {
+                        Update::LoggedIn(login) => {
+                            if let Some(config) = &login.config {
+                                let mut state = mute_state.lock().unwrap();
+                                *state = crate::home::mute_settings(config);
+                                let mut cache = client_for_loop.cache().write().unwrap();
+                                for (id, until) in state.iter() {
+                                    if let Some(chat) = cache.chats.get_mut(id) {
+                                        chat.options
+                                            .insert("dontDisturbUntil".into(), (*until).into());
+                                    }
+                                }
+                            }
                             let (uid, name) = {
                                 let cache = client_for_loop.cache().read().unwrap();
                                 let n = if !cache.my_name.is_empty() {
@@ -1117,7 +1283,6 @@ impl MaxAndroidBridge {
                             });
                             let c_bg = client_for_loop.clone();
                             let l_bg = Arc::clone(&listener);
-                            let s_bg = sqlite.clone();
                             tokio::spawn(async move {
                                 let mut resolved_ids = std::collections::HashSet::new();
                                 if let Ok(sync_resp) = c_bg.contacts().sync(0).await {
@@ -1153,22 +1318,7 @@ impl MaxAndroidBridge {
                                 if !resolved_ids.is_empty() {
                                     emit_chats_for_resolved_contacts(&c_bg, &l_bg, &resolved_ids);
                                 }
-                                let sync = c_bg.cache().read().unwrap().folder_sync;
-                                if let Ok(f_resp) = c_bg.folders().list(sync).await {
-                                    if let Err(err) = s_bg
-                                        .save_folders(
-                                            f_resp.folder_sync,
-                                            &f_resp.folders,
-                                            &f_resp.folders_order,
-                                        )
-                                        .await
-                                    {
-                                        warn!("SQLite save_folders failed after login: {err}");
-                                        l_bg.on_event(UpdateEventDto::StorageError {
-                                            operation: "save_folders".to_owned(),
-                                            message: err.to_string(),
-                                        });
-                                    }
+                                if c_bg.folders().list(0).await.is_ok() {
                                     l_bg.on_event(UpdateEventDto::FoldersUpdated);
                                 }
                             });
@@ -1227,7 +1377,19 @@ impl MaxAndroidBridge {
                                 label,
                             });
                         }
-                        Update::ChatUpdated(chat) => {
+                        Update::ChatUpdated(mut chat) => {
+                            if let Some(until) = mute_state.lock().unwrap().get(&chat.id).copied() {
+                                chat.options.insert("dontDisturbUntil".into(), until.into());
+                                if let Some(row) = client_for_loop
+                                    .cache()
+                                    .write()
+                                    .unwrap()
+                                    .chats
+                                    .get_mut(&chat.id)
+                                {
+                                    row.options.insert("dontDisturbUntil".into(), until.into());
+                                }
+                            }
                             let chat_dto = {
                                 let cache = client_for_loop.cache().read().unwrap();
                                 map_chat(&cache, &chat, now_millis(), Instant::now())
@@ -1264,17 +1426,7 @@ impl MaxAndroidBridge {
                                 reactions,
                             });
                         }
-                        Update::FoldersUpdated(f) => {
-                            if let Err(err) = sqlite
-                                .save_folders(f.folder_sync, &f.folders, &f.folders_order)
-                                .await
-                            {
-                                warn!("SQLite save_folders failed on FoldersUpdated: {err}");
-                                listener.on_event(UpdateEventDto::StorageError {
-                                    operation: "save_folders".to_owned(),
-                                    message: err.to_string(),
-                                });
-                            }
+                        Update::FoldersUpdated(_) => {
                             listener.on_event(UpdateEventDto::FoldersUpdated);
                         }
                         Update::Presence(p) => {
