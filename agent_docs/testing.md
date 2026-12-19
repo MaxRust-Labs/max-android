@@ -23,6 +23,8 @@ Run Gitleaks 8.30.1 in a clean checkout with `gitleaks dir . --redact` and `gitl
 
 [Repository checks](../scripts/check_repository.py) restrict direct bridge imports to core/rust and prohibit UI, feature and Compose imports in core. Three specific existing chat dependencies are listed by file and symbol. Remove their exceptions when migrating them. The check covers import declarations, not arbitrary fully qualified references.
 
+After assembly run `python scripts/check_apk.py app/build/outputs/apk/debug/app-debug.apk` to validate ZIP integrity, required entries, private filenames, ABI and the ELF header of the native bridge. CI separately verifies the APK signature with apksigner.
+
 ## Device checks
 
 On an authorized arm64 test device with a compatible debug signature, replace SERIAL with its adb identifier. This installs the APK over the existing app. Use a dedicated test profile without a live session.

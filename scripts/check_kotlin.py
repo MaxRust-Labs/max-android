@@ -37,19 +37,26 @@ def findings(root, tools, report):
     # Detekt exits 2 on findings, other nonzero codes indicate a tool failure.
     if result.returncode not in (0, 2):
         result.check_returncode()
+    problems, locations = parse_report(root, report)
+    if result.returncode and not problems:
+        result.check_returncode()
+    return problems, locations
+
+
+def parse_report(root, report):
     problems = Counter()
     locations = {}
     for file in ET.parse(report).findall("file"):
         name = Path(file.attrib["name"]).as_posix()
-        lines = (root / name).read_text("utf-8").splitlines()
+        lines = (root / name).read_text("utf-8").split("\n")
         for error in file.findall("error"):
             info = error.attrib
             number = int(info["line"])
-            key = (name, info["source"], info["message"], lines[number - 1])
+            # Some ktlint diagnostics point to EOF or the file as a whole.
+            line = lines[number - 1] if 1 <= number <= len(lines) else None
+            key = (name, info["source"], info["message"], line)
             problems[key] += 1
             locations[key] = number
-    if result.returncode and not problems:
-        result.check_returncode()
     return problems, locations
 
 

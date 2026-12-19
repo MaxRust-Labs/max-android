@@ -16,7 +16,7 @@ concurrency:
 env:
   RUSTUP_TOOLCHAIN: "1.95.0"
   BRIDGE: rust/max-android-ffi/Cargo.toml
-  BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+  BASE_SHA: ${{ github.event.pull_request.base.sha || (github.event.created && 'origin/main') || github.event.before || 'HEAD^' }}
 
 jobs:
   repository:
@@ -114,8 +114,7 @@ jobs:
 
       - name: Verify the debug APK and record provenance
         run: |
-          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk \
-            | grep -Fx 'lib/arm64-v8a/libmax_android_ffi.so'
+          python3 scripts/check_apk.py app/build/outputs/apk/debug/app-debug.apk
 
           cd app/build/outputs/apk/debug
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app-debug.apk
