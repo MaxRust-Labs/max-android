@@ -104,6 +104,10 @@ object SyntheticFixtures {
                 isService = false,
                 typingLabel = null,
                 partnerId = 2001L,
+                isBot = false,
+                isOfficial = false,
+                lastMessageAttachType = null,
+                lastMessageMediaThumbUrl = null,
             ),
             ChatDto(
                 id = 1002L,
@@ -123,6 +127,10 @@ object SyntheticFixtures {
                 isService = false,
                 typingLabel = null,
                 partnerId = null,
+                isBot = false,
+                isOfficial = true,
+                lastMessageAttachType = null,
+                lastMessageMediaThumbUrl = null,
             ),
             ChatDto(
                 id = 1003L,
@@ -142,6 +150,10 @@ object SyntheticFixtures {
                 isService = false,
                 typingLabel = null,
                 partnerId = null,
+                isBot = false,
+                isOfficial = false,
+                lastMessageAttachType = null,
+                lastMessageMediaThumbUrl = null,
             ),
             ChatDto(
                 id = 1004L,
@@ -161,6 +173,10 @@ object SyntheticFixtures {
                 isService = false,
                 typingLabel = null,
                 partnerId = 2004L,
+                isBot = false,
+                isOfficial = false,
+                lastMessageAttachType = null,
+                lastMessageMediaThumbUrl = null,
             ),
             ChatDto(
                 id = 1005L,
@@ -180,6 +196,10 @@ object SyntheticFixtures {
                 isService = false,
                 typingLabel = "печатает...",
                 partnerId = 2005L,
+                isBot = false,
+                isOfficial = false,
+                lastMessageAttachType = null,
+                lastMessageMediaThumbUrl = null,
             ),
             ChatDto(
                 id = 0L,
@@ -199,6 +219,10 @@ object SyntheticFixtures {
                 isService = false,
                 typingLabel = null,
                 partnerId = null,
+                isBot = false,
+                isOfficial = false,
+                lastMessageAttachType = null,
+                lastMessageMediaThumbUrl = null,
             ),
         )
         return SyntheticChatListFixture(
@@ -231,6 +255,10 @@ object SyntheticFixtures {
             isService = false,
             typingLabel = null,
             partnerId = null,
+            isBot = false,
+            isOfficial = false,
+            lastMessageAttachType = null,
+            lastMessageMediaThumbUrl = null,
         )
 
         val messages = listOf(

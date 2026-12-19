@@ -421,6 +421,32 @@ impl MaxAndroidBridge {
             .collect())
     }
 
+    pub async fn delete_chat(
+        &self,
+        chat_id: i64,
+        last_event_time: i64,
+        for_all: bool,
+    ) -> Result<(), FfiError> {
+        let client = self.require_client().await?;
+        let effective_last_time = if last_event_time > 0 {
+            last_event_time
+        } else {
+            client
+                .cache()
+                .read()
+                .unwrap()
+                .chats
+                .get(&chat_id)
+                .map(|c| c.sort_timestamp())
+                .unwrap_or_else(now_millis)
+        };
+        client
+            .chats()
+            .delete(chat_id, effective_last_time, for_all)
+            .await?;
+        Ok(())
+    }
+
     pub async fn get_folders_by_ids(
         &self,
         folder_ids: Vec<String>,
@@ -429,6 +455,50 @@ impl MaxAndroidBridge {
         let resp = client.folders().get_by_ids(folder_ids).await?;
         let cache = client.cache().read().unwrap();
         Ok(resp.folders.iter().map(|f| map_folder(&cache, f)).collect())
+    }
+
+    pub async fn update_folder(
+        &self,
+        folder_id: String,
+        title: String,
+        include_chat_ids: Vec<i64>,
+        exclude_chat_ids: Vec<i64>,
+        filters: Vec<i32>,
+        emoji: Option<String>,
+    ) -> Result<Vec<FolderDto>, FfiError> {
+        let client = self.require_client().await?;
+        let req = max_proto::payload::FoldersUpdateRequest {
+            id: folder_id,
+            title,
+            include: include_chat_ids,
+            exclude: exclude_chat_ids,
+            filters,
+            options: Vec::new(),
+            favorites: Vec::new(),
+            emoji,
+            widgets: None,
+        };
+        let _ = client.folders().update(req).await?;
+        Ok(self.list_folders().await)
+    }
+
+    pub async fn reorder_folders(
+        &self,
+        folder_ids: Vec<String>,
+    ) -> Result<Vec<FolderDto>, FfiError> {
+        let client = self.require_client().await?;
+        let sync = client.cache().read().unwrap().folder_sync;
+        let _ = client.folders().reorder(folder_ids, Some(sync)).await?;
+        Ok(self.list_folders().await)
+    }
+
+    pub async fn delete_folders(
+        &self,
+        folder_ids: Vec<String>,
+    ) -> Result<Vec<FolderDto>, FfiError> {
+        let client = self.require_client().await?;
+        let _ = client.folders().delete(folder_ids).await?;
+        Ok(self.list_folders().await)
     }
 
     pub async fn get_messages_local(
@@ -538,6 +608,28 @@ impl MaxAndroidBridge {
             .history(chat_id, from_ms, backward, forward)
             .await?;
         let _ = client.contacts().resolve_missing_from_cache().await;
+        let still_missing: Vec<i64> = {
+            let cache = client.cache().read().unwrap();
+            let mut ids = std::collections::HashSet::new();
+            for m in &resp.messages {
+                if m.sender > 0 && m.sender != cache.my_id && !cache.contacts.contains_key(&m.sender)
+                {
+                    ids.insert(m.sender);
+                }
+                if let Some(linked) = m.link.as_ref().and_then(|l| l.message.as_ref()) {
+                    if linked.sender > 0
+                        && linked.sender != cache.my_id
+                        && !cache.contacts.contains_key(&linked.sender)
+                    {
+                        ids.insert(linked.sender);
+                    }
+                }
+            }
+            ids.into_iter().take(100).collect()
+        };
+        if !still_missing.is_empty() {
+            let _ = client.contacts().get(&still_missing).await;
+        }
         let cache = client.cache().read().unwrap();
         let mut msgs = resp.messages;
         msgs.sort_by(|a, b| a.time.cmp(&b.time).then_with(|| a.id.cmp(&b.id)));

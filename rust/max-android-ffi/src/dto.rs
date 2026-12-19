@@ -283,6 +283,10 @@ pub struct ChatDto {
     pub is_service: bool,
     pub typing_label: Option<String>,
     pub partner_id: Option<i64>,
+    pub is_bot: bool,
+    pub is_official: bool,
+    pub last_message_attach_type: Option<String>,
+    pub last_message_media_thumb_url: Option<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -679,6 +683,27 @@ pub fn map_chat(cache: &ClientCache, chat: &Chat, now_ms: i64, now_inst: Instant
         .map(|m| cache.is_message_read(chat.id, &CachedMessage::sent(m.clone())))
         .unwrap_or(false);
 
+    let partner_contact = partner_id.and_then(|pid| cache.contacts.get(&pid));
+    let is_bot = partner_contact.map(|c| c.is_bot()).unwrap_or(false);
+    let is_official = chat.is_service_chat()
+        || partner_contact.map(|c| c.is_official()).unwrap_or(false);
+
+    let first_attach = last_msg.and_then(|m| m.attaches.first());
+    let last_message_attach_type = first_attach.map(|a| a.attach_type.clone());
+    let last_message_media_thumb_url = first_attach.and_then(|a| {
+        if matches!(a.attach_type.as_str(), "PHOTO" | "VIDEO" | "STICKER") {
+            a.preview_url
+                .as_deref()
+                .or(a.base_url.as_deref())
+                .or(a.photo_url.as_deref())
+                .or(a.url.as_deref())
+                .filter(|s| !s.trim().is_empty())
+                .map(ToOwned::to_owned)
+        } else {
+            None
+        }
+    });
+
     ChatDto {
         id: chat.id,
         chat_type: chat.chat_type.clone(),
@@ -697,6 +722,10 @@ pub fn map_chat(cache: &ClientCache, chat: &Chat, now_ms: i64, now_inst: Instant
         is_service: chat.is_service_chat(),
         typing_label: cache.typing_label(chat.id, now_inst),
         partner_id,
+        is_bot,
+        is_official,
+        last_message_attach_type,
+        last_message_media_thumb_url,
     }
 }
 

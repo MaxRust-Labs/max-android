@@ -67,6 +67,10 @@ class SyncManager(
 
     private var consumer: Job? = null
 
+    fun reportFolderError(message: String) {
+        _syncError.value = message
+    }
+
     fun clearError() {
         _syncError.value = null
         _storageError.value = null

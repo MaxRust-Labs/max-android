@@ -57,7 +57,7 @@ internal fun chatMatchesCustomTab(chat: ChatDto, tab: CustomChatTab): Boolean {
     if (tab.chatTypes.isNotEmpty()) {
         val matchesType = tab.chatTypes.any { t ->
             when (t) {
-                "BOT" -> chat.chatType == "DIALOG" && chat.subtitle == "бот"
+                "BOT" -> chat.isBot || (chat.chatType == "DIALOG" && chat.subtitle == "бот")
                 else -> chat.chatType == t
             }
         }

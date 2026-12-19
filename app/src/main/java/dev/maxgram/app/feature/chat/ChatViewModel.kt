@@ -25,6 +25,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -34,22 +37,25 @@ data class ChatMessageItem(
     val meta: MessageGroupMeta,
 )
 
+data class ComposerUiState(
+    val composerText: String = "",
+    val replyingTo: MessageDto? = null,
+    val editingMessage: MessageDto? = null,
+    val isSending: Boolean = false,
+)
+
 data class ChatUiState(
     val chatId: Long = 0L,
     val chat: ChatDto? = null,
-    val allChats: List<ChatDto> = emptyList(),
     val typingLabel: String? = null,
     val settings: AppSettings = AppSettings(),
     val isGhostActive: Boolean = false,
     val items: List<ChatMessageItem> = emptyList(),
+    val reversedItems: List<ChatMessageItem> = emptyList(),
     val isLoadingHistory: Boolean = false,
     val hasMoreNewer: Boolean = false,
     val deferredCount: Int = 0,
     val initialAnchor: ResolvedScrollAnchor? = null,
-    val isSending: Boolean = false,
-    val composerText: String = "",
-    val replyingTo: MessageDto? = null,
-    val editingMessage: MessageDto? = null,
     val editHistoryEntries: List<EditHistoryEntryDto> = emptyList(),
     val editHistoryTarget: MessageDto? = null,
     val errorBanner: String? = null,
@@ -57,6 +63,7 @@ data class ChatUiState(
     val storageError: StorageErrorInfo? = null,
     val searchTargetId: Long? = null,
     val searchItems: List<ChatMessageItem> = emptyList(),
+    val reversedSearchItems: List<ChatMessageItem> = emptyList(),
     val loadingSearch: Boolean = false,
 )
 
@@ -87,12 +94,19 @@ class ChatViewModel(
     private var reachedRemoteEnd = false
     private var previousGroupingInputs: List<GroupingInput> = emptyList()
     private var previousGroupingMetas: List<MessageGroupMeta> = emptyList()
+    private var lastReadingOlderFlag: Boolean? = null
+    private var lastSavedAnchorIdx: Int = -1
     @Volatile private var highestVisibleChronoIndex = -1
 
     private val readMarkerGate = ReadMarkerGate(
         scope = viewModelScope,
         onFlush = { flushVisibleReadMark() },
     )
+
+    val allChats: StateFlow<List<ChatDto>> = repository.chats
+
+    private val _composerState = MutableStateFlow(ComposerUiState())
+    val composerState: StateFlow<ComposerUiState> = _composerState.asStateFlow()
 
     private val _uiState = MutableStateFlow(
         ChatUiState(
@@ -121,15 +135,29 @@ class ChatViewModel(
         }
 
         viewModelScope.launch {
+            val thisChatFlow = repository.chats
+                .map { list -> list.firstOrNull { it.id == chatId } }
+                .distinctUntilChanged()
+            val thisMessagesFlow = repository.messagesByChat
+                .map { map -> map[chatId].orEmpty() }
+                .distinctUntilChanged()
+            val thisTypingFlow = repository.typingByChat
+                .map { map -> map[chatId] }
+                .distinctUntilChanged()
+            val thisMoreNewerFlow = repository.hasMoreNewerByChat
+                .map { map -> map[chatId] == true }
+                .distinctUntilChanged()
+            val thisDeferredFlow = repository.deferredCountByChat
+                .map { map -> map[chatId] ?: 0 }
+                .distinctUntilChanged()
+
             combine(
-                repository.chats,
-                repository.messagesByChat,
-                repository.typingByChat,
+                thisChatFlow,
+                thisMessagesFlow,
+                thisTypingFlow,
                 repository.settings,
-                repository.hasMoreNewerByChat,
-            ) { chats, msgMap, typingMap, settings, moreNewerMap ->
-                val chat = chats.firstOrNull { it.id == chatId }
-                val rawMsgs = msgMap[chatId].orEmpty()
+                thisMoreNewerFlow,
+            ) { chat, rawMsgs, typing, settings, hasMoreNewer ->
                 val inputs = rawMsgs.map { GroupingInput(it.id, it.senderId, it.timeMs) }
                 val metas = MessageGrouping.updateIncremental(
                     previousInput = previousGroupingInputs,
@@ -141,56 +169,63 @@ class ChatViewModel(
                 val grouped = rawMsgs.zip(metas) { m, meta -> ChatMessageItem(m, meta) }
                 DataSlice(
                     chat = chat,
-                    allChats = chats,
-                    typing = typingMap[chatId] ?: chat?.typingLabel,
+                    typing = typing ?: chat?.typingLabel,
                     settings = settings,
                     ghostActive = GhostModePolicy.isGhostActiveForChat(settings.ghost, chatId),
                     items = grouped,
-                    hasMoreNewer = moreNewerMap[chatId] == true,
+                    reversedItems = grouped.asReversed(),
+                    hasMoreNewer = hasMoreNewer,
                 )
-            }.combine(repository.deferredCountByChat) { d, deferredMap ->
-                d to (deferredMap[chatId] ?: 0)
-            }.combine(_initialAnchor) { (d, deferredCount), anchor ->
-                Triple(d, deferredCount, anchor)
-            }.collect { (d, deferredCount, anchor) ->
-                if (d.items.any { it.message.isE2ee }) {
-                    repository.draftStore.clear(repository.myUserId.value, chatId)
-                }
-                _uiState.update {
-                    it.copy(
-                        chat = d.chat,
-                        allChats = d.allChats,
-                        typingLabel = d.typing,
-                        settings = d.settings,
-                        isGhostActive = d.ghostActive,
-                        items = d.items,
-                        hasMoreNewer = d.hasMoreNewer,
-                        deferredCount = deferredCount,
-                        initialAnchor = anchor,
-                    )
-                }
             }
+                .flowOn(Dispatchers.Default)
+                .combine(thisDeferredFlow) { d, deferredCount ->
+                    d to deferredCount
+                }
+                .combine(_initialAnchor) { (d, deferredCount), anchor ->
+                    Triple(d, deferredCount, anchor)
+                }
+                .collect { (d, deferredCount, anchor) ->
+                    if (d.items.any { it.message.isE2ee }) {
+                        repository.draftStore.clear(repository.myUserId.value, chatId)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            chat = d.chat,
+                            typingLabel = d.typing,
+                            settings = d.settings,
+                            isGhostActive = d.ghostActive,
+                            items = d.items,
+                            reversedItems = d.reversedItems,
+                            hasMoreNewer = d.hasMoreNewer,
+                            deferredCount = deferredCount,
+                            initialAnchor = anchor,
+                        )
+                    }
+                }
         }
 
+        // Composer updates stay isolated from ChatUiState so typing never recomposes the message list!
         viewModelScope.launch {
             combine(
                 _composerText,
                 _replyingTo,
                 _editingMessage,
-                _isLoadingHistory,
                 _isSending,
-            ) { text, reply, edit, loading, sending ->
-                ComposerSlice(text, reply, edit, loading, sending)
+            ) { text, reply, edit, sending ->
+                ComposerUiState(
+                    composerText = text,
+                    replyingTo = reply,
+                    editingMessage = edit,
+                    isSending = sending,
+                )
             }.collect { c ->
-                _uiState.update {
-                    it.copy(
-                        composerText = c.text,
-                        replyingTo = c.reply,
-                        editingMessage = c.edit,
-                        isLoadingHistory = c.loading,
-                        isSending = c.sending,
-                    )
-                }
+                _composerState.value = c
+            }
+        }
+
+        viewModelScope.launch {
+            _isLoadingHistory.collect { loading ->
+                _uiState.update { it.copy(isLoadingHistory = loading) }
             }
         }
 
@@ -230,9 +265,11 @@ class ChatViewModel(
             }
             val sorted = page.sortedWith(compareBy<MessageDto> { it.timeMs }.thenBy { it.id })
             val meta = MessageGrouping.compute(sorted.map { GroupingInput(it.id, it.senderId, it.timeMs) })
+            val grouped = sorted.zip(meta) { m, group -> ChatMessageItem(m, group) }
             _uiState.update { state ->
                 state.copy(
-                    searchItems = sorted.zip(meta) { m, group -> ChatMessageItem(m, group) },
+                    searchItems = grouped,
+                    reversedSearchItems = grouped.asReversed(),
                     loadingSearch = false,
                 )
             }
@@ -240,7 +277,9 @@ class ChatViewModel(
     }
 
     fun openLatestFromSearch() {
-        _uiState.update { it.copy(searchTargetId = null, searchItems = emptyList(), loadingSearch = false) }
+        _uiState.update {
+            it.copy(searchTargetId = null, searchItems = emptyList(), reversedSearchItems = emptyList(), loadingSearch = false)
+        }
         loadInitial()
     }
 
@@ -261,14 +300,22 @@ class ChatViewModel(
         distanceFromBottomPx: Int,
         bottomClearThresholdPx: Int,
     ) {
+        val isReadingOlder = firstVisibleReversedIndex > 2
+        if (lastReadingOlderFlag != isReadingOlder) {
+            lastReadingOlderFlag = isReadingOlder
+            repository.messageRepository.setReadingOlder(chatId, isReadingOlder)
+        }
         val items = _uiState.value.items
-        repository.messageRepository.setReadingOlder(chatId, firstVisibleReversedIndex > 2)
         if (items.isEmpty()) return
         val chronoIdx = (items.lastIndex - firstVisibleReversedIndex).coerceIn(0, items.lastIndex)
         if (chronoIdx > highestVisibleChronoIndex) {
             highestVisibleChronoIndex = chronoIdx
             readMarkerGate.schedule()
         }
+        if (chronoIdx == lastSavedAnchorIdx && distanceFromBottomPx > bottomClearThresholdPx) {
+            return
+        }
+        lastSavedAnchorIdx = chronoIdx
         val anchorMsg = items[chronoIdx].message
         repository.scrollMemory.remember(
             accountId = repository.myUserId.value,
@@ -725,11 +772,11 @@ class ChatViewModel(
 
     private data class DataSlice(
         val chat: ChatDto?,
-        val allChats: List<ChatDto>,
         val typing: String?,
         val settings: AppSettings,
         val ghostActive: Boolean,
         val items: List<ChatMessageItem>,
+        val reversedItems: List<ChatMessageItem>,
         val hasMoreNewer: Boolean,
     )
 
@@ -742,14 +789,6 @@ class ChatViewModel(
         val err: String?,
         val syncErr: String?,
         val storageErr: StorageErrorInfo?,
-    )
-
-    private data class ComposerSlice(
-        val text: String,
-        val reply: MessageDto?,
-        val edit: MessageDto?,
-        val loading: Boolean,
-        val sending: Boolean,
     )
 
     class Factory(

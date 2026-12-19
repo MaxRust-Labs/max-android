@@ -22,7 +22,7 @@ Each release links to its increments, dependencies and acceptance checks. Number
 |---|---|---|
 | 0.1.1–0.1.7 | [0.2.0](docs/roadmap/0.2.0.md) | Test client |
 | 0.2.1–0.2.6 | [0.3.0](docs/roadmap/0.3.0.md) | Reliable messaging and the core Telegram UI |
-| 0.3.1–0.3.5 | [0.4.0](docs/roadmap/0.4.0.md) | Chat list and navigation |
+| 0.3.1–0.3.6 | [0.4.0](docs/roadmap/0.4.0.md) | Telegram design system, chat list and navigation |
 | 0.4.1–0.4.6 | [0.5.0](docs/roadmap/0.5.0.md) | Conversation experience |
 | 0.5.1–0.5.5 | [0.6.0](docs/roadmap/0.6.0.md) | Photos, video and files |
 | 0.6.1–0.6.5 | [0.7.0](docs/roadmap/0.7.0.md) | Voice, video messages and stickers |

@@ -328,4 +328,44 @@ class MessageRepositoryTest {
         assertTrue(repo.loadNewer(100L))
         assertEquals(120L, repo.snapshot(100L).last().id)
     }
+
+    @Test
+    fun readPreviewRemoteQueriesFromCurrentTimeNotEpoch() = runTest {
+        val history = (1..10).map { i -> msg(id = i.toLong(), timeMs = i * 1_000L) }
+        val recordedFrom = mutableListOf<Long>()
+        val backend = object : MessageStoreBackend {
+            override suspend fun getMessagesLocalBeforeCursor(
+                chatId: Long,
+                cursor: MessageCursorDto?,
+                limit: Long,
+            ): List<MessageDto> = emptyList()
+
+            override suspend fun getMessagesLocalAfterCursor(
+                chatId: Long,
+                cursor: MessageCursorDto,
+                limit: Long,
+            ): List<MessageDto> = emptyList()
+
+            override suspend fun fetchChatHistory(
+                chatId: Long,
+                fromMs: Long,
+                backward: Int,
+                forward: Int,
+            ): List<MessageDto> {
+                recordedFrom += fromMs
+                return history.filter { it.timeMs < fromMs }.takeLast(backward)
+            }
+        }
+        val fixedNow = 1_750_000_000_000L
+        val repo = MessageRepository(
+            backendProvider = { backend },
+            nowMillis = { fixedNow },
+        )
+
+        val preview = repo.readPreviewRemote(chatId = 100L, limit = 25)
+        assertEquals(listOf(fixedNow), recordedFrom)
+        assertEquals(10, preview.size)
+        // Does not invent an open chat timeline if chat was never opened.
+        assertTrue(repo.snapshot(100L).isEmpty())
+    }
 }

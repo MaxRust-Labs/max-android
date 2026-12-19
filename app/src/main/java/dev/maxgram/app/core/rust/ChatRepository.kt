@@ -57,6 +57,10 @@ class ChatRepository(
         _folders.value = backend.listFolders()
     }
 
+    fun applyFolders(updated: List<FolderDto>) {
+        _folders.value = updated
+    }
+
     fun setSnapshot(list: List<ChatDto>, folders: List<FolderDto>? = null) {
         val map = LinkedHashMap<Long, ChatDto>(list.size)
         for (c in list) map[c.id] = c
@@ -89,6 +93,13 @@ class ChatRepository(
         val old = _chatsById.value[chatId] ?: return
         if (old.unreadCount == unreadCount) return
         applyChatUpdated(old.copy(unreadCount = unreadCount))
+    }
+
+    fun removeChat(chatId: Long) {
+        if (!_chatsById.value.containsKey(chatId)) return
+        _chatsById.update { it - chatId }
+        _chats.update { list -> list.filterNot { it.id == chatId } }
+        _orderRevision.value = revisionCounter.incrementAndGet()
     }
 
     fun applyTyping(chatId: Long, typingLabel: String?) {

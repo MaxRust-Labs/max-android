@@ -14,15 +14,16 @@ import kotlinx.coroutines.flow.map
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "maxgram_prefs")
 
 enum class ThemePreset(val id: String, val label: String) {
-    MIDNIGHT("midnight", "Telegram Dark Blue"),
+    SYSTEM("system", "Системная (Day / Night)"),
+    DAYLIGHT("daylight", "Telegram Day"),
     NIGHT("night", "Telegram Night"),
+    MIDNIGHT("midnight", "Telegram Dark Blue"),
     AMOLED("amoled", "AMOLED Obsidian"),
-    MONET("monet", "Android 16 Monet"),
-    DAYLIGHT("daylight", "Telegram Day");
+    MONET("monet", "Android 16 Monet");
 
     companion object {
         fun fromId(id: String?): ThemePreset =
-            entries.firstOrNull { it.id == id } ?: MIDNIGHT
+            entries.firstOrNull { it.id == id } ?: SYSTEM
     }
 }
 
@@ -48,7 +49,7 @@ data class CustomChatTab(
 )
 
 data class AppSettings(
-    val theme: ThemePreset = ThemePreset.MIDNIGHT,
+    val theme: ThemePreset = ThemePreset.SYSTEM,
     val ghost: GhostModeConfig = GhostModeConfig(),
     val preserveDeletedMessages: Boolean = true,
     val stripExif: Boolean = true,
@@ -57,6 +58,12 @@ data class AppSettings(
     val customDeviceId: String = "",
     val quickReactionEmoji: String = "❤️",
     val customTabs: List<CustomChatTab> = emptyList(),
+    val pinnedChatIds: List<Long> = emptyList(),
+    val archivedChatIds: Set<Long> = emptySet(),
+    val localMutedChatIds: Set<Long> = emptySet(),
+    val dialogThreeLines: Boolean = false,
+    val archiveHiddenInList: Boolean = false,
+    val hasSeenIntro: Boolean = false,
 )
 
 class AppPreferences(private val context: Context) {
@@ -74,6 +81,12 @@ class AppPreferences(private val context: Context) {
         val CUSTOM_DEVICE_ID = stringPreferencesKey("custom_device_id")
         val QUICK_REACTION = stringPreferencesKey("quick_reaction")
         val CUSTOM_TABS = stringPreferencesKey("custom_chat_tabs")
+        val PINNED_CHATS = stringPreferencesKey("pinned_chat_ids")
+        val ARCHIVED_CHATS = stringPreferencesKey("archived_chat_ids")
+        val LOCAL_MUTED_CHATS = stringPreferencesKey("local_muted_chat_ids")
+        val DIALOG_THREE_LINES = booleanPreferencesKey("dialog_three_lines")
+        val ARCHIVE_HIDDEN_IN_LIST = booleanPreferencesKey("archive_hidden_in_list")
+        val HAS_SEEN_INTRO = booleanPreferencesKey("has_seen_intro")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -108,7 +121,86 @@ class AppPreferences(private val context: Context) {
             customDeviceId = prefs[Keys.CUSTOM_DEVICE_ID] ?: "",
             quickReactionEmoji = prefs[Keys.QUICK_REACTION] ?: "❤️",
             customTabs = decodeCustomTabs(prefs[Keys.CUSTOM_TABS].orEmpty()),
+            pinnedChatIds = decodeLongList(prefs[Keys.PINNED_CHATS].orEmpty()),
+            archivedChatIds = decodeLongList(prefs[Keys.ARCHIVED_CHATS].orEmpty()).toSet(),
+            localMutedChatIds = decodeLongList(prefs[Keys.LOCAL_MUTED_CHATS].orEmpty()).toSet(),
+            dialogThreeLines = prefs[Keys.DIALOG_THREE_LINES] ?: false,
+            archiveHiddenInList = prefs[Keys.ARCHIVE_HIDDEN_IN_LIST] ?: false,
+            hasSeenIntro = prefs[Keys.HAS_SEEN_INTRO] ?: false,
         )
+    }
+
+    private fun decodeLongList(raw: String): List<Long> =
+        raw.split(',').mapNotNull { it.trim().toLongOrNull() }.distinct()
+
+    private fun encodeLongList(ids: Iterable<Long>): String =
+        ids.distinct().joinToString(",")
+
+    suspend fun togglePinnedChat(chatId: Long) {
+        context.dataStore.edit { prefs ->
+            val current = decodeLongList(prefs[Keys.PINNED_CHATS].orEmpty()).toMutableList()
+            if (!current.remove(chatId)) {
+                current.add(0, chatId)
+            }
+            prefs[Keys.PINNED_CHATS] = encodeLongList(current)
+        }
+    }
+
+    suspend fun setChatsPinned(chatIds: Collection<Long>, pinned: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = decodeLongList(prefs[Keys.PINNED_CHATS].orEmpty()).toMutableList()
+            if (pinned) {
+                chatIds.forEach { id -> if (!current.contains(id)) current.add(0, id) }
+            } else {
+                current.removeAll(chatIds.toSet())
+            }
+            prefs[Keys.PINNED_CHATS] = encodeLongList(current)
+        }
+    }
+
+    suspend fun setChatArchived(chatId: Long, archived: Boolean) {
+        setChatsArchived(listOf(chatId), archived)
+    }
+
+    suspend fun setDialogThreeLines(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[Keys.DIALOG_THREE_LINES] = enabled }
+    }
+
+    suspend fun setArchiveHiddenInList(hidden: Boolean) {
+        context.dataStore.edit { prefs -> prefs[Keys.ARCHIVE_HIDDEN_IN_LIST] = hidden }
+    }
+
+    suspend fun setChatsArchived(chatIds: Collection<Long>, archived: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = decodeLongList(prefs[Keys.ARCHIVED_CHATS].orEmpty()).toMutableSet()
+            if (archived) current.addAll(chatIds) else current.removeAll(chatIds.toSet())
+            prefs[Keys.ARCHIVED_CHATS] = encodeLongList(current)
+        }
+    }
+
+    suspend fun toggleLocalMute(chatId: Long) {
+        context.dataStore.edit { prefs ->
+            val current = decodeLongList(prefs[Keys.LOCAL_MUTED_CHATS].orEmpty()).toMutableSet()
+            if (!current.remove(chatId)) current.add(chatId)
+            prefs[Keys.LOCAL_MUTED_CHATS] = encodeLongList(current)
+        }
+    }
+
+    suspend fun setChatsLocalMuted(chatIds: Collection<Long>, muted: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = decodeLongList(prefs[Keys.LOCAL_MUTED_CHATS].orEmpty()).toMutableSet()
+            if (muted) current.addAll(chatIds) else current.removeAll(chatIds.toSet())
+            prefs[Keys.LOCAL_MUTED_CHATS] = encodeLongList(current)
+        }
+    }
+
+    suspend fun clearAccountChatFlags() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.PINNED_CHATS)
+            prefs.remove(Keys.ARCHIVED_CHATS)
+            prefs.remove(Keys.LOCAL_MUTED_CHATS)
+            prefs.remove(Keys.GHOST_PER_CHAT)
+        }
     }
 
     suspend fun setCustomTabs(tabs: List<CustomChatTab>) {
@@ -224,5 +316,9 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setQuickReaction(emoji: String) {
         context.dataStore.edit { it[Keys.QUICK_REACTION] = emoji }
+    }
+
+    suspend fun setHasSeenIntro(seen: Boolean) {
+        context.dataStore.edit { it[Keys.HAS_SEEN_INTRO] = seen }
     }
 }

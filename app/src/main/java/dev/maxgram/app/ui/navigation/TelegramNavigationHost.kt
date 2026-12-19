@@ -5,12 +5,13 @@ import android.view.animation.DecelerateInterpolator
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +21,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -46,8 +50,9 @@ data class ChatDestination(
 
 /**
  * Telegram `ActionBarLayout`-compatible two-layer interactive navigation host.
- * Keeps `rootContent` (chat list + tabs + scroll state) mounted below `chatContent`
- * until push/pop or swipe-back completes.
+ * All animated properties (`slideOffsetPx`, `overlayAlpha`, `predictiveScale`) are read
+ * strictly in `graphicsLayer` / `drawBehind` so transitions and swipe-back execute with
+ * ZERO recompositions of `rootContent` or `chatContent`!
  */
 @Composable
 fun TelegramNavigationHost(
@@ -75,7 +80,9 @@ fun TelegramNavigationHost(
     val parallaxTxPx = remember(density) { with(density) { 4.dp.toPx() } }
     val predictiveMaxDxPx = remember(density) { with(density) { 56.dp.toPx() } }
     val shadowElevationPx = remember(density) { with(density) { 4.dp.toPx() } }
+    val edgeShadowWidthPx = remember(density) { with(density) { 16.dp.toPx() } }
     val roundedCornerRadius = remember { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 28.dp else 0.dp }
+    val roundedShape = remember(roundedCornerRadius) { RoundedCornerShape(roundedCornerRadius) }
     val standardDecelerate = remember { DecelerateInterpolator(1.5f) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -163,22 +170,22 @@ fun TelegramNavigationHost(
         }
 
         val currentRendered = renderedChat
-        val openProgress = if (currentRendered == null) {
-            1f
-        } else {
-            (slideOffsetPx.value / widthPx).coerceIn(0f, 1f)
-        }
 
-        // Bottom root layer: always mounted, gently scales & translates during slide-back.
+        // Bottom root layer: always mounted, gently scales & translates strictly in layer phase.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     if (currentRendered != null) {
+                        val openProgress = (slideOffsetPx.value / widthPx).coerceIn(0f, 1f)
                         val s = 0.95f + 0.05f * openProgress
                         scaleX = s
                         scaleY = s
                         translationX = -parallaxTxPx * (1f - openProgress)
+                    } else {
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationX = 0f
                     }
                 },
         ) {
@@ -186,14 +193,39 @@ fun TelegramNavigationHost(
         }
 
         if (currentRendered != null) {
-            val scrimAlpha = (96f / 255f) * (1f - openProgress) * overlayAlpha.value
-            if (scrimAlpha > 0.002f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = scrimAlpha)),
-                )
-            }
+            // Dimming scrim updated strictly in draw phase (0 recompositions per frame).
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val openProgress = (slideOffsetPx.value / widthPx).coerceIn(0f, 1f)
+                        val scrimAlpha = (96f / 255f) * (1f - openProgress) * overlayAlpha.value
+                        if (scrimAlpha > 0.002f) {
+                            drawRect(Color.Black.copy(alpha = scrimAlpha))
+                        }
+                    },
+            )
+
+            // Edge shadow drawn strictly in layer + draw phase.
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(16.dp)
+                    .graphicsLayer {
+                        val x = slideOffsetPx.value
+                        translationX = x - edgeShadowWidthPx
+                        val openProgress = (x / widthPx).coerceIn(0f, 1f)
+                        alpha = if (isDragging || x > 0.5f) (1f - openProgress) else 0f
+                    }
+                    .drawWithCache {
+                        val shadowBrush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.22f)),
+                        )
+                        onDrawBehind {
+                            drawRect(brush = shadowBrush)
+                        }
+                    },
+            )
 
             PredictiveBackHandler(enabled = activeChat != null && !isClosing) { progressFlow: Flow<androidx.activity.BackEventCompat> ->
                 try {
@@ -212,18 +244,22 @@ fun TelegramNavigationHost(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationX = slideOffsetPx.value
+                        val x = slideOffsetPx.value
+                        val moving = isDragging || x > 0.5f
+                        translationX = x
                         alpha = overlayAlpha.value
                         scaleX = predictiveScale.value
                         scaleY = predictiveScale.value
-                        shadowElevation = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && (isDragging || slideOffsetPx.value > 0f)) {
+                        shadowElevation = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && moving) {
                             shadowElevationPx
                         } else {
                             0f
                         }
-                        if (roundedCornerRadius > 0.dp && (isDragging || slideOffsetPx.value > 0f)) {
-                            shape = RoundedCornerShape(roundedCornerRadius)
+                        if (roundedCornerRadius > 0.dp && moving) {
+                            shape = roundedShape
                             clip = true
+                        } else {
+                            clip = false
                         }
                     }
                     .pointerInput(currentRendered, isClosing) {

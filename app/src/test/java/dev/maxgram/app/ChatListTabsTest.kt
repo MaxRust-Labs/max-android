@@ -34,6 +34,10 @@ class ChatListTabsTest {
         isService = false,
         typingLabel = null,
         partnerId = null,
+        isBot = false,
+        isOfficial = false,
+        lastMessageAttachType = null,
+        lastMessageMediaThumbUrl = null,
     )
 
     @Test

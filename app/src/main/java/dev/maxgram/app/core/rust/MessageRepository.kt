@@ -194,14 +194,19 @@ class MessageRepository(
         }
     }
 
-    suspend fun readPreviewLocal(chatId: Long, limit: Int = 12): List<MessageDto> {
+    suspend fun readPreviewLocal(chatId: Long, limit: Int = DEFAULT_PREVIEW_LIMIT): List<MessageDto> {
         val backend = backendProvider() ?: return emptyList()
         return backend.getMessagesLocalBeforeCursor(chatId, null, limit.toLong())
     }
 
-    suspend fun readPreviewRemote(chatId: Long, limit: Int = 12): List<MessageDto> {
+    suspend fun readPreviewRemote(chatId: Long, limit: Int = DEFAULT_PREVIEW_LIMIT): List<MessageDto> {
         val backend = backendProvider() ?: return emptyList()
-        val fetched = backend.fetchChatHistory(chatId, 0L, limit, 0)
+        val anchorMs = nowMillis()
+        // Query backwards from current time, never from epoch 0L (unopened chats would return empty).
+        val fetched = backend.fetchChatHistory(chatId, anchorMs, limit, 0)
+        if (fetched.isNotEmpty()) {
+            recordRange(chatId, anchorMs, backward = limit, forward = 0, items = fetched)
+        }
         // Merge safely without wiping an already loaded longer timeline.
         if (fetched.isNotEmpty() && _messagesByChat.value.containsKey(chatId)) {
             mergeIntoChat(chatId, fetched, trimBottomIfOverWindow = false)
@@ -342,6 +347,7 @@ class MessageRepository(
     companion object {
         const val DEFAULT_PAGE_SIZE = 50
         const val DEFAULT_MAX_WINDOW = 600
+        const val DEFAULT_PREVIEW_LIMIT = 25
     }
 }
 
