@@ -48,7 +48,9 @@ async fn imported_session_survives_reopen_but_logout_clears_it() {
         max_reconnect_attempts: None,
     };
 
-    let bridge = create_bridge(options.clone()).await.expect("open empty store");
+    let bridge = create_bridge(options.clone())
+        .await
+        .expect("open empty store");
     assert!(!bridge.has_saved_session().await.expect("read empty store"));
 
     // Never call connect: only local persistence is under test.
@@ -67,18 +69,29 @@ async fn imported_session_survives_reopen_but_logout_clears_it() {
     drop(bridge);
 
     let reopened = create_bridge(options.clone()).await.expect("reopen store");
-    assert!(reopened.has_saved_session().await.expect("read restored session"));
+    assert!(reopened
+        .has_saved_session()
+        .await
+        .expect("read restored session"));
     reopened.logout().await.expect("log out while disconnected");
-    assert!(!reopened.has_saved_session().await.expect("read signed-out store"));
+    assert!(!reopened
+        .has_saved_session()
+        .await
+        .expect("read signed-out store"));
     drop(reopened);
 
-    let after_logout = create_bridge(options).await.expect("reopen signed-out store");
+    let after_logout = create_bridge(options)
+        .await
+        .expect("reopen signed-out store");
     assert!(matches!(
         after_logout.reconnect_now().await,
         Err(FfiError::NotConnected { .. })
     ));
     after_logout.logout().await.expect("idempotent logout");
-    assert!(!after_logout.has_saved_session().await.expect("check logout persisted"));
+    assert!(!after_logout
+        .has_saved_session()
+        .await
+        .expect("check logout persisted"));
 }
 
 #[tokio::test]
@@ -97,7 +110,9 @@ async fn reaction_outside_cache_window_and_delete_preserve_500_plus_rows() {
     let chat_id = 7001_i64;
     let total = 550_i64;
 
-    let sqlite = SqliteStore::open(&db_path).await.expect("open SQLite store");
+    let sqlite = SqliteStore::open(&db_path)
+        .await
+        .expect("open SQLite store");
     for id in 1..=total {
         let msg = Message {
             id,
